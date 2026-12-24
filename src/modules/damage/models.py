@@ -525,6 +525,31 @@ class DamageResult:
     execution_finished: Optional[str] = None
     runtime_seconds: Optional[float] = None
 
+    @property
+    def rescaled_bam(self) -> Optional[Path]:
+        """Convenience accessor forwarding to outputs.rescaled_bam."""
+        return self.outputs.rescaled_bam if self.outputs else None
+
+    @property
+    def rescaled_bai(self) -> Optional[Path]:
+        """Convenience accessor forwarding to outputs.rescaled_bai."""
+        return self.outputs.rescaled_bai if self.outputs else None
+
+    @property
+    def misincorporation_txt(self) -> Optional[Path]:
+        """Convenience accessor forwarding to outputs.misincorporation_txt."""
+        return self.outputs.misincorporation_txt if self.outputs else None
+
+    @property
+    def length_distribution_txt(self) -> Optional[Path]:
+        """Convenience accessor forwarding to outputs.length_distribution_txt."""
+        return self.outputs.length_distribution_txt if self.outputs else None
+
+    @property
+    def damage_plot_pdf(self) -> Optional[Path]:
+        """Convenience accessor forwarding to outputs.damage_plot_pdf."""
+        return self.outputs.damage_plot_pdf if self.outputs else None
+
     def __post_init__(self) -> None:
         """Aligns sample_id across internal profile container."""
         if not self.profile.sample_id and self.sample_id:

@@ -339,6 +339,22 @@ class HaplogroupOrchestrator:
         std_missing = self._standardize_mutation_tokens(active_details.missing_mutations, ref_seq)
         std_private = self._standardize_mutation_tokens(active_details.private_mutations, ref_seq)
 
+        b4_sha = (
+            self.validator.calculate_sha256(Path(block4_contract_path))
+            if block4_contract_path and Path(block4_contract_path).is_file()
+            else None
+        )
+        b5_sha = (
+            self.validator.calculate_sha256(Path(block5_contract_path))
+            if block5_contract_path and Path(block5_contract_path).is_file()
+            else None
+        )
+        b6_sha = (
+            self.validator.calculate_sha256(Path(block6_contract_path))
+            if block6_contract_path and Path(block6_contract_path).is_file()
+            else None
+        )
+
         contract = Block7Contract(
             sample_id=sample_id,
             primary_haplogroup=fasta_raw.haplogroup,
@@ -362,6 +378,9 @@ class HaplogroupOrchestrator:
             missing_mutations=std_missing,
             private_mutations=std_private,
             flags=serialized_flags,
+            block4_contract_sha256=b4_sha,
+            block5_contract_sha256=b5_sha,
+            block6_contract_sha256=b6_sha,
             execution_time_seconds=execution_seconds,
         )
 
@@ -373,6 +392,11 @@ class HaplogroupOrchestrator:
             f"in {execution_seconds}s"
         )
         return contract
+
+    # Alias for API uniformity across pipeline runners
+    run = run_sample
+    process_sample = run_sample
+
 
     @staticmethod
     def _load_mandatory_contract(path: Optional[Path], name: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:

@@ -707,7 +707,13 @@ class SampleMasterRecord:
         Emit flattened row strictly formatted and positional-parity verified.
         Emits 42 columns for BAM inputs (omitting trimming metrics) or 52 columns for FASTQ.
         """
-        active_warns = [w.code for w in self.warnings]
+        active_warns = list(
+            dict.fromkeys(
+                w.code
+                for w in self.warnings
+                if getattr(w.severity, "value", str(w.severity)).upper() in {"WARNING", "CRITICAL"}
+            )
+        )
         warn_str = "; ".join(active_warns) if active_warns else "CLEAN"
 
         contam_str = format_na(self.contamination.contamination_fraction, "{:.4f}")

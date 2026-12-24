@@ -117,6 +117,15 @@ class ProvenanceChecker:
                     with open(p, "r", encoding="utf-8") as fp:
                         data = json.load(fp)
                         if isinstance(data, dict):
+                            # Verify manifest is not stale from an earlier run
+                            m_mtime = p.stat().st_mtime
+                            b7_file = self.operational_files_dir / "haplogroup" / sample_id / f"{sample_id}.block7_contract.json"
+                            if b7_file.is_file() and b7_file.stat().st_mtime > m_mtime + 5:
+                                logger.warning(
+                                    f"[{sample_id}] Manifest at '{p}' is older than current contracts. "
+                                    f"Treating as stale from prior run."
+                                )
+                                continue
                             logger.info(f"[{sample_id}] Root-of-trust anchored via manifest: {p}")
                             return data
                 except Exception as err:

@@ -282,11 +282,11 @@ mkdir -p "${SCRIPT_DIR}/operational_files"
 mkdir -p "${SCRIPT_DIR}/results"
 mkdir -p "${SCRIPT_DIR}/logs"
 
-chmod +x "${SCRIPT_DIR}/scripts/"*.py 2>/dev/null || true
+chmod +x "${SCRIPT_DIR}/src/scripts/"*.py "${SCRIPT_DIR}/src/scripts/"*.sh "${SCRIPT_DIR}/run_complete_pipeline.py" 2>/dev/null || true
 chmod +x "${SCRIPT_DIR}/setup.sh" 2>/dev/null || true
 
 log_info "Executing pipeline CLI pre-flight check..."
-if python scripts/run_complete_pipeline.py --help >/dev/null 2>&1; then
+if python run_complete_pipeline.py --help >/dev/null 2>&1; then
     log_success "Pipeline pre-flight check PASSED."
 else
     log_error "Pipeline pre-flight execution check failed."
@@ -304,7 +304,7 @@ echo -e "  1. Activate the Conda environment:"
 echo -e "     ${CYAN}conda activate ${ENV_NAME}${NC}"
 echo ""
 echo -e "  2. Run via Command Line Interface (CLI):"
-echo -e "     ${CYAN}python scripts/run_complete_pipeline.py -d FASTQ${NC}"
+echo -e "     ${CYAN}python run_complete_pipeline.py -d FASTQ${NC}"
 echo ""
 echo -e "  3. Or launch the Graphical Web HUD (Streamlit):"
 echo -e "     ${CYAN}streamlit run src/gui/app.py${NC}"

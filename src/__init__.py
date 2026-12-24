@@ -1,38 +1,20 @@
 """
 Mitochondrial DNA (mtDNA) Variant Calling, Authenticity and Haplogrouping Pipeline.
 
-Modular step architecture:
+Modular architecture:
 - utils: Unified configuration, logging, progress bars, and shared helpers
-- steps.reference: Step 1 Reference genome verification & indexing
-- steps.discovery: Step 2 Preprocessing & sample discovery
-- steps.alignment: Step 3 BWA mapping & deduplication
-- steps.damage: Step 4 Damage quantification & rescaling
-- steps.contamination: Step 5 Two-tier contamination estimation
-- steps.consensus: Step 6 Consensus assembly & heteroplasmy calling
-- steps.haplogroup: Step 7 Haplogrouping & phylogenetic audit
-- steps.synthesis: Step 8 Forensic synthesis & cohort deliverables
+- modules.alignment: Reference genome verification & BWA mapping & deduplication
+- modules.preprocessing: FASTQ discovery & integrity & adapter trimming
+- modules.damage: aDNA damage quantification, rescaling & PMD scoring
+- modules.contamination: Two-tier contamination estimation (Schmutzi / Dissent)
+- modules.consensus: Dual-stream consensus assembly & heteroplasmy calling
+- modules.haplogrouping: HaploGrep3 classification & phylogenetic audit
+- modules.synthesis: Forensic synthesis, contract aggregation & cohort deliverables
 """
 
-from src import utils
-from src.steps import (
-    alignment,
-    consensus,
-    contamination,
-    damage,
-    discovery,
-    haplogroup,
-    reference,
-    synthesis,
-)
+from src import modules, utils
 
 __all__ = [
     "utils",
-    "reference",
-    "discovery",
-    "alignment",
-    "damage",
-    "contamination",
-    "consensus",
-    "haplogroup",
-    "synthesis",
+    "modules",
 ]

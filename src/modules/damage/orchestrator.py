@@ -556,3 +556,8 @@ class DamageOrchestrator:
         logger.info("=" * 65)
 
         return result
+
+    # API uniformity aliases
+    run = run_sample_damage_pipeline
+    run_sample = run_sample_damage_pipeline
+    process_sample = run_sample_damage_pipeline

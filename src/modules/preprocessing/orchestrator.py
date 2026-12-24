@@ -82,3 +82,7 @@ class PreprocessingOrchestrator:
         )
 
         return sample_record
+
+    # API uniformity aliases
+    run = run_sample
+    process_sample = run_sample

@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Union
 
 
 class AlignerType(str, Enum):
@@ -107,6 +107,44 @@ class AlignmentFilterPolicy:
     max_duplication_rate_fraction: float = 0.85  # Warning threshold if duplication rate exceeds 85% (0.85)
     min_mean_depth: float = 3.0                  # Warning threshold if mean depth is below 3.0x
     min_mapping_rate_pct: float = 0.10           # Warning threshold for raw mapping percentage (0.10% default for shotgun)
+
+    def __init__(
+        self,
+        multimapping: Optional[MultiMappingPolicy] = None,
+        dedup_mode: Union[DedupMode, str] = DedupMode.BOTH,
+        min_breadth_3x_fraction: float = 0.80,
+        max_duplication_rate_fraction: float = 0.85,
+        min_mean_depth: float = 3.0,
+        min_mapping_rate_pct: float = 0.10,
+        # Backward-compatibility convenience kwargs:
+        min_mapping_quality: Optional[int] = None,
+        min_mapq: Optional[int] = None,
+        filter_unmapped: Optional[bool] = None,
+        filter_secondary: Optional[bool] = None,
+        filter_supplementary: Optional[bool] = None,
+        min_breadth_3x: Optional[float] = None,
+        max_duplication_rate: Optional[float] = None,
+        **kwargs: Any,
+    ) -> None:
+        if multimapping is not None:
+            self.multimapping = multimapping
+        else:
+            q = min_mapping_quality if min_mapping_quality is not None else (min_mapq if min_mapq is not None else 30)
+            u = filter_unmapped if filter_unmapped is not None else True
+            sec = filter_secondary if filter_secondary is not None else True
+            sup = filter_supplementary if filter_supplementary is not None else True
+            self.multimapping = MultiMappingPolicy(
+                min_mapq=q,
+                filter_unmapped=u,
+                filter_secondary=sec,
+                filter_supplementary=sup,
+            )
+
+        self.dedup_mode = DedupMode(dedup_mode) if isinstance(dedup_mode, str) else dedup_mode
+        self.min_breadth_3x_fraction = min_breadth_3x if min_breadth_3x is not None else min_breadth_3x_fraction
+        self.max_duplication_rate_fraction = max_duplication_rate if max_duplication_rate is not None else max_duplication_rate_fraction
+        self.min_mean_depth = min_mean_depth
+        self.min_mapping_rate_pct = min_mapping_rate_pct
 
     def to_dict(self) -> Dict[str, Any]:
         """Serializes complete filter policy."""

@@ -180,7 +180,7 @@ class AlignmentFilterEngine:
                 )
 
         try:
-            with pysam.AlignmentFile(str(bam_path), "rb", check_sq=False) as bam_f:
+            with pysam.AlignmentFile(str(bam_path), "rb", check_sq=False, require_index=False) as bam_f:
                 if not bam_f.header:
                     raise FilterEngineError(f"Header missing in {bam_path.name}")
                 return bam_f.count(until_eof=True)
@@ -202,7 +202,7 @@ class AlignmentFilterEngine:
         filter_supp = policy.multimapping.filter_supplementary
 
         try:
-            with pysam.AlignmentFile(str(filtered_bam), "rb", check_sq=False) as bam_f:
+            with pysam.AlignmentFile(str(filtered_bam), "rb", check_sq=False, require_index=False) as bam_f:
                 for read in bam_f.fetch(until_eof=True):
                     if filter_unmapped and read.is_unmapped:
                         raise FilterEngineError(
@@ -291,7 +291,7 @@ class AlignmentFilterEngine:
                 bin_list[4] += 1
 
         try:
-            with pysam.AlignmentFile(str(input_bam), "rb", check_sq=False) as bam_f:
+            with pysam.AlignmentFile(str(input_bam), "rb", check_sq=False, require_index=False) as bam_f:
                 for read in bam_f.fetch(until_eof=True):
                     stats.total_input_reads += 1
 
@@ -376,6 +376,15 @@ class AlignmentFilterEngine:
         """Applies SAM bitwise flag and MAPQ filters using samtools view."""
         output_bam.parent.mkdir(parents=True, exist_ok=True)
         log_dir.mkdir(parents=True, exist_ok=True)
+
+        # Remove any pre-existing index files to ensure stale indices don't trigger htslib warnings
+        for ext in [".bai", ".csi"]:
+            for p in (output_bam.with_name(output_bam.name + ext), output_bam.with_suffix(ext)):
+                if p.is_file():
+                    try:
+                        p.unlink()
+                    except OSError:
+                        pass
 
         log_err = log_dir / f"{output_bam.stem}.samtools_filter.err"
 
@@ -503,10 +512,10 @@ class AlignmentFilterEngine:
                 )
                 executed_cmds.append(cmd_mark)
 
-                cls.verify_bam_readability(filtered_markdup_bam)
-                cls.verify_filtered_bam_postconditions(filtered_markdup_bam, filter_policy)
                 filtered_markdup_bai = cls.index_bam(filtered_markdup_bam, threads=threads, use_csi=use_csi)
                 executed_cmds.append(f"samtools index -@ {threads} {filtered_markdup_bam}")
+                cls.verify_bam_readability(filtered_markdup_bam)
+                cls.verify_filtered_bam_postconditions(filtered_markdup_bam, filter_policy)
 
             # 3. Filter physically deduplicated BAM (.filtered.dedup.bam)
             if input_dedup_bam and filtered_dedup_bam:
@@ -519,10 +528,10 @@ class AlignmentFilterEngine:
                 )
                 executed_cmds.append(cmd_dedup)
 
-                cls.verify_bam_readability(filtered_dedup_bam)
-                cls.verify_filtered_bam_postconditions(filtered_dedup_bam, filter_policy)
                 filtered_dedup_bai = cls.index_bam(filtered_dedup_bam, threads=threads, use_csi=use_csi)
                 executed_cmds.append(f"samtools index -@ {threads} {filtered_dedup_bam}")
+                cls.verify_bam_readability(filtered_dedup_bam)
+                cls.verify_filtered_bam_postconditions(filtered_dedup_bam, filter_policy)
 
             # 4. Explicitly designate the primary downstream BAM for Block 4 and 5
             primary_downstream_bam = filtered_dedup_bam if filtered_dedup_bam else filtered_markdup_bam

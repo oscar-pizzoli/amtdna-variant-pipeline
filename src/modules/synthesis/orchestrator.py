@@ -546,11 +546,17 @@ class SynthesisOrchestrator:
                     active_warnings: List[str] = []
                     for w in warnings_raw:
                         if isinstance(w, dict):
-                            active_warnings.append(str(w.get("code", "UNKNOWN")))
+                            sev = str(w.get("severity", "WARNING")).upper()
+                            if sev in {"WARNING", "CRITICAL"}:
+                                active_warnings.append(str(w.get("code", "UNKNOWN")))
                         elif isinstance(w, str):
-                            active_warnings.append(w)
+                            if w.upper() != "CLEAN":
+                                active_warnings.append(w)
                         else:
-                            active_warnings.append(str(getattr(w, "code", w)))
+                            sev = str(getattr(getattr(w, "severity", "WARNING"), "value", getattr(w, "severity", "WARNING"))).upper()
+                            if sev in {"WARNING", "CRITICAL"}:
+                                active_warnings.append(str(getattr(w, "code", w)))
+                    active_warnings = list(dict.fromkeys(active_warnings))
                     warn_str = "; ".join(active_warnings) if active_warnings else "CLEAN"
 
                     hg_info = rec_dict.get("haplogroup", {})
@@ -698,3 +704,7 @@ class SynthesisOrchestrator:
             if tmp_path.is_file():
                 tmp_path.unlink(missing_ok=True)
             raise SynthesisOrchestrationError(f"Failed atomic text write to '{target_path}': {err}") from err
+
+    # API uniformity aliases
+    run = run_cohort
+    run_sample = process_sample

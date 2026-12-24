@@ -122,7 +122,7 @@ class DedupEngine:
 
         # 2. Check header validity and count total records
         try:
-            with pysam.AlignmentFile(str(bam_path), "rb", check_sq=False) as bam_f:
+            with pysam.AlignmentFile(str(bam_path), "rb", check_sq=False, require_index=False) as bam_f:
                 if not bam_f.header:
                     raise DedupEngineError(f"Header missing or corrupted in {bam_path.name}")
                 record_count = bam_f.count(until_eof=True)
@@ -147,7 +147,7 @@ class DedupEngine:
 
         # Scan to verify absence of 0x400 duplicate flags
         try:
-            with pysam.AlignmentFile(str(dedup_bam), "rb", check_sq=False) as bam_f:
+            with pysam.AlignmentFile(str(dedup_bam), "rb", check_sq=False, require_index=False) as bam_f:
                 for read in bam_f.fetch(until_eof=True):
                     if read.is_duplicate:
                         raise DedupEngineError(
@@ -297,6 +297,14 @@ class DedupEngine:
             cmd_markdup_str = " ".join(cmd_markdup)
             logger.debug(f"Executing: {cmd_markdup_str}")
 
+            for ext in [".bai", ".csi"]:
+                for p in (markdup_bam.with_name(markdup_bam.name + ext), markdup_bam.with_suffix(ext)):
+                    if p.is_file():
+                        try:
+                            p.unlink()
+                        except OSError:
+                            pass
+
             with open(markdup_err, "w", encoding="utf-8") as err_f:
                 res_mark = subprocess.run(cmd_markdup, stdout=subprocess.DEVNULL, stderr=err_f, text=True, check=False)
 
@@ -306,13 +314,13 @@ class DedupEngine:
                 )
             executed_cmds.append(cmd_markdup_str)
 
-            # 2. Verify BAM integrity and index marked BAM (.markdup.bam)
+            # 2. Index and verify marked BAM (.markdup.bam)
+            markdup_bai = cls.index_bam(markdup_bam, threads=threads, use_csi=use_csi)
+            executed_cmds.append(f"samtools index -@ {threads} {markdup_bam}")
+
             is_empty, markdup_records = cls.verify_bam_integrity(markdup_bam)
             if is_empty:
                 logger.warning(f"[{sample_id}] Markdup BAM {markdup_bam.name} is structurally valid but contains 0 reads.")
-
-            markdup_bai = cls.index_bam(markdup_bam, threads=threads, use_csi=use_csi)
-            executed_cmds.append(f"samtools index -@ {threads} {markdup_bam}")
 
             # 3. Parse markdup metrics
             # If -f did not write to metrics_txt, attempt fallback to markdup stderr
@@ -346,6 +354,14 @@ class DedupEngine:
                 ]
                 cmd_dedup_str = " ".join(cmd_dedup_view)
 
+                for ext in [".bai", ".csi"]:
+                    for p in (dedup_bam.with_name(dedup_bam.name + ext), dedup_bam.with_suffix(ext)):
+                        if p.is_file():
+                            try:
+                                p.unlink()
+                            except OSError:
+                                pass
+
                 with open(filter_err, "w", encoding="utf-8") as err_f:
                     res_dedup = subprocess.run(cmd_dedup_view, stdout=subprocess.DEVNULL, stderr=err_f, check=False)
 
@@ -355,10 +371,11 @@ class DedupEngine:
                     )
                 executed_cmds.append(cmd_dedup_str)
 
-                # Rigorously verify that .dedup.bam has <= records and zero 0x400 flags
-                dedup_records = cls.verify_dedup_bam(dedup_bam, markdup_record_count=markdup_records)
+                # Index before verification and scan for zero 0x400 duplicate flags
                 dedup_bai = cls.index_bam(dedup_bam, threads=threads, use_csi=use_csi)
                 executed_cmds.append(f"samtools index -@ {threads} {dedup_bam}")
+
+                dedup_records = cls.verify_dedup_bam(dedup_bam, markdup_record_count=markdup_records)
 
                 logger.info(
                     f"[{sample_id}] Deduplicated BAM verified: {dedup_records:,} / {markdup_records:,} records retained."

@@ -13,6 +13,7 @@ from src.modules.damage.models import (
     DamageErrorCode,
     DamagePolicy,
 )
+from src.utils import run_tracked_subprocess
 
 logger = logging.getLogger("mtDNA_Pipeline.RescaleEngine")
 
@@ -318,8 +319,14 @@ class QualityRescaleEngine:
         # 3. Process execution
         t0 = time.perf_counter()
         try:
-            with open(stdout_log, "w", encoding="utf-8") as out_f, open(stderr_log, "w", encoding="utf-8") as err_f:
-                res = subprocess.run(cmd, stdout=out_f, stderr=err_f, check=False)
+            res = run_tracked_subprocess(
+                cmd=cmd,
+                task_name=f"mapDamage Rescale [{sample_id}]",
+                stdout_file=stdout_log,
+                stderr_file=stderr_log,
+                expected_duration_sec=30.0,
+                check=False,
+            )
         except OSError as exc:
             raise DamageRescaleError(f"Failed to launch mapDamage process: {exc}") from exc
         finally:

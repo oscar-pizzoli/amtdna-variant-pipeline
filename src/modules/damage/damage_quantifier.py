@@ -22,6 +22,7 @@ from src.modules.damage.models import (
     LibraryTreatment,
     TerminalDamageFrequencies,
 )
+from src.utils import run_tracked_subprocess
 
 logger = logging.getLogger("mtDNA_Pipeline.DamageQuantifier")
 
@@ -87,6 +88,16 @@ class DamageQuantifierEngine:
             if isinstance(exc, DamageQuantifierError):
                 raise
             raise DamageQuantifierError(f"Pre-flight BAM/Reference compatibility check failed: {exc}") from exc
+
+    @classmethod
+    def parse_misincorporation_table(
+        cls,
+        table_path: Path,
+        window_length: int = 25,
+    ) -> TerminalDamageFrequencies:
+        """Parses misincorporation file and returns TerminalDamageFrequencies directly."""
+        td, _ = cls.parse_misincorporation_file(table_path, window_length=window_length)
+        return td
 
     @classmethod
     def parse_misincorporation_file(
@@ -464,8 +475,14 @@ class DamageQuantifierEngine:
 
         # 3. Process Execution
         try:
-            with open(stdout_log, "w", encoding="utf-8") as out_f, open(stderr_log, "w", encoding="utf-8") as err_f:
-                res = subprocess.run(cmd, stdout=out_f, stderr=err_f, check=False)
+            res = run_tracked_subprocess(
+                cmd=cmd,
+                task_name=f"mapDamage [{sample_id}]",
+                stdout_file=stdout_log,
+                stderr_file=stderr_log,
+                expected_duration_sec=120.0,
+                check=False,
+            )
         except OSError as exc:
             raise DamageQuantifierError(f"Failed to launch mapDamage process for {sample_id}: {exc}") from exc
 

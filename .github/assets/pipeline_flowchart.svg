@@ -236,6 +236,6 @@
     <text x="30" y="53" font-family="monospace" font-size="11px" fill="#38bdf8">bash setup.sh  # Automated 1-step installer</text>
 
     <rect x="475" y="36" width="445" height="26" rx="4" fill="#0f172a" stroke="#334155"/>
-    <text x="485" y="53" font-family="monospace" font-size="11px" fill="#34d399">python scripts/run_complete_pipeline.py --data-type FASTQ</text>
+    <text x="485" y="53" font-family="monospace" font-size="11px" fill="#34d399">python run_complete_pipeline.py --data-type FASTQ</text>
   </g>
 </svg>

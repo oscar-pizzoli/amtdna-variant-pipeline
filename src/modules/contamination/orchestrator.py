@@ -489,7 +489,7 @@ class ContaminationOrchestrator:
                 estimate = schmutzi_out.estimate
                 diagnostics = schmutzi_out.diagnostics
 
-            except SchmutziExecutionError as exc:
+            except (SchmutziExecutionError, Exception) as exc:
                 logger.error(f"[{sample_id}] Schmutzi Bayesian modeling execution error: {exc}")
                 is_zero_damage_crash = any(k in str(exc).lower() for k in ("deam.config", "splitdeam", "-nan"))
                 if self.policy.allow_fallback_to_dissent or is_zero_damage_crash:
@@ -558,3 +558,7 @@ class ContaminationOrchestrator:
         )
 
         return qc_result
+
+    # API uniformity aliases
+    run = process_sample
+    run_sample = process_sample

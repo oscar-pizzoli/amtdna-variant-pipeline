@@ -255,6 +255,9 @@ class Block7Contract:
     missing_mutations: List[str] = field(default_factory=list)
     private_mutations: List[str] = field(default_factory=list)
     flags: List[Dict[str, Any]] = field(default_factory=list)
+    block4_contract_sha256: Optional[str] = None
+    block5_contract_sha256: Optional[str] = None
+    block6_contract_sha256: Optional[str] = None
     execution_time_seconds: float = 0.0
 
     def to_dict(self) -> Dict[str, Any]:

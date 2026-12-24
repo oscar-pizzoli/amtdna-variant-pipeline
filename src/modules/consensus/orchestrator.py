@@ -193,7 +193,25 @@ class ConsensusOrchestrator:
 
         bam_sha256 = self.calculate_sha256(selected_bam)
 
-        rec_action_raw = b5_data.get("recommended_action") or b5_data.get("downstream_gating")
+        rec_action_raw = (
+            b5_data.get("recommended_action")
+            or b5_data.get("downstream_gating")
+            or b5_data.get("gating_action")
+        )
+
+        if not rec_action_raw and ("contamination_category" in b5_data or "contamination_fraction" in b5_data):
+            cat = str(b5_data.get("contamination_category", "")).upper()
+            c_frac = b5_data.get("contamination_fraction")
+            if cat == "LOW" or (isinstance(c_frac, (int, float)) and c_frac < 0.02):
+                rec_action_raw = "STANDARD_CALLING"
+            elif cat == "MODERATE" or (isinstance(c_frac, (int, float)) and c_frac <= 0.05):
+                rec_action_raw = "RESTRICT_HETEROPLASMY"
+            elif cat == "ELEVATED" or (isinstance(c_frac, (int, float)) and c_frac <= 0.10):
+                rec_action_raw = "PMD_FILTERING_REQUIRED"
+            elif cat == "HIGH" or (isinstance(c_frac, (int, float)) and c_frac > 0.10):
+                rec_action_raw = "REJECT_CONTAMINATED"
+            else:
+                rec_action_raw = "RESTRICT_HETEROPLASMY"
         est_confidence = str(b5_data.get("estimation_confidence", "UNKNOWN")).upper()
         contam_fraction = b5_data.get("contamination_fraction")
         contam_source_raw = str(b5_data.get("contamination_estimate_source", "NONE")).upper()
@@ -801,3 +819,7 @@ class ConsensusOrchestrator:
 
         self._write_qc_json(qc, qc_json_path)
         return qc
+
+    # API uniformity aliases
+    run_sample = run
+    process_sample = run

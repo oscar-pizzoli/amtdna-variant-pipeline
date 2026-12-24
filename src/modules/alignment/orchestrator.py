@@ -160,6 +160,7 @@ class AlignmentOrchestrator:
         platform_unit: Optional[str] = None,
         sequencing_center: Optional[str] = None,
         cleanup_on_failure: bool = True,
+        active_policy: Optional[AlignmentFilterPolicy] = None,
     ) -> AlignmentResult:
         """Executes the complete Block 3 pipeline for a single sample.
 
@@ -198,7 +199,7 @@ class AlignmentOrchestrator:
             Fully populated AlignmentResult object representing the outcome of Block 3.
         """
         sample_id = sample.sample_id
-        active_policy = policy or AlignmentFilterPolicy()
+        active_policy = policy or active_policy or AlignmentFilterPolicy()
 
         sample_out_dir = output_dir / sample_id
         sample_log_dir = log_dir / sample_id
@@ -413,3 +414,8 @@ class AlignmentOrchestrator:
             result.tool_meta = tool_meta
 
         return result
+
+    # API uniformity aliases
+    run = run_sample_alignment
+    run_sample = run_sample_alignment
+    process_sample = run_sample_alignment

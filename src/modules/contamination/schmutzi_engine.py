@@ -304,15 +304,17 @@ class SchmutziEngine:
     def parse_schmutzi_log(
         cls,
         log_path: Path,
-    ) -> Tuple[bool, int, bool, bool]:
-        """Parses execution log for strict MCMC convergence, iterations, and damage warnings."""
+    ) -> Tuple[bool, int, List[str], int, bool, bool]:
+        """Parses execution log for strict MCMC convergence, iterations, haplogroups, informative sites, and damage warnings."""
         converged = False
         iterations = 0
         warn_damage_pattern = False
         multiple_contaminants = False
+        hgs: List[str] = []
+        info_sites: int = 0
 
         if not log_path.is_file():
-            return converged, iterations, warn_damage_pattern, multiple_contaminants
+            return converged, iterations, hgs, info_sites, warn_damage_pattern, multiple_contaminants
 
         convergence_pattern = re.compile(
             r"(?:stable\s+contamination\s+rate\s+at\s+iteration\s*#?\s*(\d+)|posterior\s+estimation\s+complete)",
@@ -710,9 +712,9 @@ class SchmutziEngine:
 
         point_est, ci_low, ci_high, log_lik = cls.parse_cont_est_file(cont_est_file)
         prior_deam = cls.parse_cont_deam_file(cont_deam_file) if cont_deam_file and cont_deam_file.is_file() else None
-        converged, iterations, warn_damage, multi_cont = cls.parse_schmutzi_log(stdout_log)
-        contaminant_hgs = cls.parse_contaminant_haplogroups(final_mtcont, final_cont)
-        info_sites = cls.count_informative_positions_from_logs(endo_log, cont_log)
+        converged, iterations, log_hgs, log_info_sites, warn_damage, multi_cont = cls.parse_schmutzi_log(stdout_log)
+        contaminant_hgs = cls.parse_contaminant_haplogroups(final_mtcont, final_cont) or log_hgs
+        info_sites = cls.count_informative_positions_from_logs(endo_log, cont_log) or log_info_sites
 
         mean_depth = cls.compute_bam_mean_depth(
             bam_path=schmutzi_ready_bam,

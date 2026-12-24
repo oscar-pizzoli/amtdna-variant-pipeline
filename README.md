@@ -5,31 +5,13 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Ubuntu%20%7C%20WSL2%20%7C%20Linux-lightgrey.svg)]()
 
-The **mtDNA Forensic & Ancient DNA Analysis Pipeline** is an end-to-end bioinformatics pipeline implemented as a Python application (`scripts/run_complete_pipeline.py`) built for **Ubuntu / Debian** (both native Linux and Windows via **WSL2**). It operates within an isolated environment managed by **Conda** or **Miniconda**, which packages and coordinates all external bioinformatics binaries (`bwa`, `samtools`, `AdapterRemoval`, `mapDamage2`, `pmdtools`, `haplogrep3`, and R statistical runtimes). The pipeline processes raw sequencing reads (`FASTQ`) or pre-aligned `BAM` files and automates the entire analytical lifecycle for ancient and modern mitochondrial DNA: quality trimming, damage-aware alignment, post-mortem deamination authentication, contamination quantification, high-resolution consensus calling, and Phylotree 17 haplogroup assignment. Ready to get started? **[Jump directly to Automated Setup (`setup.sh`)](#-installation--environment-setup)**.
+The **mtDNA Forensic & Ancient DNA Analysis Pipeline** is an end-to-end bioinformatics pipeline implemented as a Python application (`run_complete_pipeline.py`) built for **Ubuntu / Debian** (both native Linux and Windows via **WSL2**). It operates within an isolated environment managed by **Conda** or **Miniconda**, which packages and coordinates all external bioinformatics binaries (`bwa`, `samtools`, `AdapterRemoval`, `mapDamage2`, `pmdtools`, `haplogrep3`, and R statistical runtimes). The pipeline processes raw sequencing reads (`FASTQ`) or pre-aligned `BAM` files and automates the entire analytical lifecycle for ancient and modern mitochondrial DNA: quality trimming, damage-aware alignment, post-mortem deamination authentication, contamination quantification, high-resolution consensus calling, and Phylotree 17 haplogroup assignment. Ready to get started? **[Jump directly to Automated Setup (`setup.sh`)](#-installation--environment-setup)**.
 
 Under the hood, the pipeline relies on a compartmentalized 8-block architecture where every stage communicates through cryptographically sealed JSON contracts. Researchers can run analyses interactively through a web-based Streamlit Graphical HUD or headless via CLI on HPC clusters, backed by a detached supervisor daemon that prevents PID-recycling hazards. Degraded aDNA fragments are aligned non-destructively with seeding disabled, profiled for cytosine deamination, and screened through a two-tier contamination defense that pairs rapid allelic triage across 354 diagnostic sites with full Bayesian MCMC modeling (*Schmutzi* or *DissentEngine*). Automated biological gating blocks heavily contaminated samples from producing chimeric sequences, while spatial filtering suppresses terminal deamination artifacts before dual-stream variant calling. Finally, a 4-tier provenance audit verifies SHA-256 hash continuity across the entire run and packages the results into a clean `results/` folder containing individual forensic case reports (`.report.md`), canonical and IUPAC multi-FASTA files, tidy mutation catalogs (`.tsv`), cohort QC summaries, and a cryptographic Root of Trust manifest (`execution_manifest.json`).
 
 <p align="center">
   <img src=".github/assets/pipeline_flowchart.svg" alt="mtDNA Pipeline 8-Block Architecture Flowchart" width="100%">
 </p>
-
-```mermaid
-flowchart TD
-    classDef inputStyle fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc;
-    classDef stepStyle fill:#0f172a,stroke:#3b82f6,stroke-width:1.5px,color:#f1f5f9;
-    classDef gateStyle fill:#1e1b4b,stroke:#a855f7,stroke-width:1.5px,color:#f3e8ff;
-    classDef outputStyle fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#ecfdf5;
-
-    IN["📥 FASTQ / BAM Reads"]:::inputStyle --> B1["Block 1: Reference Genome Validation<br/>(rCRS NC_012920.1 Auto-Indexing)"]:::stepStyle
-    B1 --> B2{"Block 2: Preprocessing<br/>(AdapterRemoval v2.3.3)"}:::stepStyle
-    IN -.->|"Direct BAM Mode (Bypass B2)"| B3["Block 3: Damage-Aware Alignment & Dedup<br/>(BWA-aln -l 1000 -n 0.01, samtools markdup)"]:::stepStyle
-    B2 -->|"Trimmed & Merged Reads"| B3
-    B3 --> B4["Block 4: Damage Profiling & BQ Rescaling<br/>(mapDamage2 & PMDtools Authentication)"]:::stepStyle
-    B4 --> B5["Block 5: Two-Tier Contamination Defense<br/>(Tier 1: FastScreen & Tier 2: Schmutzi MCMC)"]:::gateStyle
-    B5 -->|"Biological Gating Rules"| B6["Block 6: Dual-Stream Consensus Calling<br/>(Canonical & IUPAC FASTA + variants.vcf.gz)"]:::stepStyle
-    B6 --> B7["Block 7: Phylogenetic Haplogrouping<br/>(HaploGrep 3 & Phylotree 17 Lineage Audit)"]:::stepStyle
-    B7 --> B8["Block 8: Forensic Synthesis & Reporting<br/>(4-Tier Provenance, Case Reports & Manifest)"]:::outputStyle
-```
 
 ---
 
@@ -161,25 +143,25 @@ To run the complete pipeline using the default settings in `config/default_confi
 
 ```bash
 conda activate adna_qc
-python scripts/run_complete_pipeline.py
+python run_complete_pipeline.py
 ```
 
 To run on FASTQ inputs (omitting `-i` automatically selects `data/raw_fastq`):
 
 ```bash
-python scripts/run_complete_pipeline.py -d FASTQ -b 0.75
+python run_complete_pipeline.py -d FASTQ -b 0.75
 ```
 
 To run in direct BAM mode (omitting `-i` automatically selects `data/raw_bam`):
 
 ```bash
-python scripts/run_complete_pipeline.py -d BAM
+python run_complete_pipeline.py -d BAM
 ```
 
 To specify a custom input directory and non-interactively force recomputation (`-n` / `--no-cache`):
 
 ```bash
-python scripts/run_complete_pipeline.py -d FASTQ -i /path/to/my_samples -n
+python run_complete_pipeline.py -d FASTQ -i /path/to/my_samples -n
 ```
 
 > [!NOTE]
@@ -188,13 +170,13 @@ python scripts/run_complete_pipeline.py -d FASTQ -i /path/to/my_samples -n
 To non-interactively reuse existing valid cache deliverables (`-u` / `--use-cache`):
 
 ```bash
-python scripts/run_complete_pipeline.py -d FASTQ -u
+python run_complete_pipeline.py -d FASTQ -u
 ```
 
 To run with a custom configuration file:
 
 ```bash
-python scripts/run_complete_pipeline.py -c config/my_custom_config.yaml
+python run_complete_pipeline.py -c config/my_custom_config.yaml
 ```
 
 ---
@@ -463,7 +445,7 @@ input:
 ```
 Launch with:
 ```bash
-python scripts/run_complete_pipeline.py -d BAM
+python run_complete_pipeline.py -d BAM
 ```
 
 ---
@@ -482,7 +464,7 @@ If Block 4 classifies a specimen as `MODERN` or `INCONCLUSIVE` (for example, whe
 Pass `-n` (or `--no-cache`) when launching from the terminal:
 
 ```bash
-python scripts/run_complete_pipeline.py -n
+python run_complete_pipeline.py -n
 ```
 
 Alternatively, pass `-u` (or `--use-cache`) to non-interactively reuse valid cache without prompts.

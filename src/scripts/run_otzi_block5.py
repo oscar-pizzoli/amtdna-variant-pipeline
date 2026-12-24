@@ -17,7 +17,7 @@ import time
 import pysam
 
 # Add repository root to Python module path
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
 from src.modules.alignment.models import ReferenceInfo

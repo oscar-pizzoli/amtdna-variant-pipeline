@@ -148,6 +148,16 @@ class ProcessedReads:
             "output_fingerprints": [fp.to_dict() for fp in self.output_fingerprints],
         }
 
+    def get_paths(self) -> List[Path]:
+        """Returns existing FASTQ files from preprocessing."""
+        paths: List[Path] = []
+        for p in (self.merged_fastq, self.singleton_fastq, self.paired_r1_fastq, self.paired_r2_fastq):
+            if p:
+                p_obj = Path(p)
+                if p_obj.is_file():
+                    paths.append(p_obj)
+        return paths
+
 
 @dataclass
 class ToolMetadata:
@@ -271,6 +281,28 @@ class SampleRecord:
     @property
     def status(self) -> ValidationStatus:
         return self.validation.status
+
+    def get_processed_paths(self) -> List[Path]:
+        """Returns a list of all existing preprocessed output FASTQ paths, or input files if direct BAM/raw."""
+        paths: List[Path] = []
+        if self.processed_reads:
+            for p in (
+                self.processed_reads.merged_fastq,
+                self.processed_reads.singleton_fastq,
+                self.processed_reads.paired_r1_fastq,
+                self.processed_reads.paired_r2_fastq,
+            ):
+                if p:
+                    p_obj = Path(p)
+                    if p_obj.is_file():
+                        paths.append(p_obj)
+        if not paths and self.inputs:
+            for p in (self.inputs.bam_path, self.inputs.r1_path, self.inputs.r2_path):
+                if p:
+                    p_obj = Path(p)
+                    if p_obj.is_file():
+                        paths.append(p_obj)
+        return paths
 
     def mark_started(self) -> None:
         """Records ISO start timestamp."""
