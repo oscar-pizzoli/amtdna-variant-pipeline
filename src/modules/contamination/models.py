@@ -527,6 +527,10 @@ class DissentPolicy:
     noise_vaf_floor: float = 0.015
     base_min_dissenting_sites: int = 3
     dissent_high_confidence_min_sites: int = 50
+    use_mixture_mle: bool = True
+    diagnostic_panel_path: Optional[Path] = None
+    end_trim_bp: int = 5
+    damage_trim_bp: int = 10
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -536,6 +540,10 @@ class DissentPolicy:
             "noise_vaf_floor": self.noise_vaf_floor,
             "base_min_dissenting_sites": self.base_min_dissenting_sites,
             "dissent_high_confidence_min_sites": self.dissent_high_confidence_min_sites,
+            "use_mixture_mle": self.use_mixture_mle,
+            "diagnostic_panel_path": str(self.diagnostic_panel_path) if self.diagnostic_panel_path else None,
+            "end_trim_bp": self.end_trim_bp,
+            "damage_trim_bp": self.damage_trim_bp,
         }
 
 

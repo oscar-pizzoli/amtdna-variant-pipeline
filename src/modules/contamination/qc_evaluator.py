@@ -136,10 +136,22 @@ class ContaminationQCValidator:
 
             return EstimationConfidence.MODERATE, codes, warnings
 
-        # --- Track B (DISSENT_SCREENING): Non-MCMC Empirical Screen ---
+        # --- Track B (DISSENT_SCREENING): Non-MCMC Empirical Screen / Mixture MLE ---
         if estimate.method_used == ContaminationMethod.DISSENT_SCREENING:
             if not has_minimum_depth or not has_sufficient_sites:
                 return EstimationConfidence.LOW, codes, warnings
+
+            ci_width = diagnostics.ci_width
+            if ci_width is None and estimate.ci_lower_95 is not None and estimate.ci_upper_95 is not None:
+                ci_width = max(0.0, estimate.ci_upper_95 - estimate.ci_lower_95)
+
+            if ci_width is not None and ci_width > policy.moderate_confidence_max_ci_width:
+                codes.append(ContaminationWarningCode.BROAD_CREDIBLE_INTERVAL)
+                warnings.append(
+                    f"95% profile-likelihood interval is broad (width={ci_width:.2%}, "
+                    f"threshold={policy.moderate_confidence_max_ci_width:.2%})."
+                )
+                return EstimationConfidence.MODERATE, codes, warnings
 
             high_conf_sites = getattr(policy, "dissent_high_confidence_min_sites", 50)
             if has_adequate_depth and diagnostics.informative_positions_evaluated >= high_conf_sites:

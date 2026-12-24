@@ -612,7 +612,11 @@ class DamageResult:
             status = DamageStatus.UNTESTED
 
         policy_obj = DamagePolicy.from_dict(data.get("policy", {}))
-        profile_obj = DamageModelProfile.from_dict(data.get("profile", {}))
+        profile_data = data.get("profile")
+        if profile_data is None and ("terminal_damage" in data or "authentication_verdict" in data):
+            profile_data = data
+        profile_obj = DamageModelProfile.from_dict(profile_data or {})
+        s_id = s_id or profile_obj.sample_id or ""
         outputs_obj = DamageOutputFiles.from_dict(data.get("outputs", {}))
 
         warn_codes: List[DamageWarningCode] = []

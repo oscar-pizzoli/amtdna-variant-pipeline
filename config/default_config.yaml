@@ -174,7 +174,7 @@ damage:
 
 contamination:
   enabled: true                       # Enable contamination estimation framework
-  method: "SCHMUTZI"                  # Primary estimation engine: 'SCHMUTZI'
+  method: "SCHMUTZI"                  # Primary estimation engine: 'SCHMUTZI' (Bayesian MCMC) or 'DISSENT_SCREENING' (fast Damage-Aware Mixture MLE)
   allow_fallback_to_dissent: false    # If true, falls back to internal allele dissent caller if Schmutzi fails
 
   fast_screening:
@@ -224,6 +224,10 @@ contamination:
     noise_vaf_floor: 0.015            # Dissent caller background noise floor
     base_min_dissenting_sites: 3      # Minimum dissenting positions required to flag contamination
     dissent_high_confidence_min_sites: 50 # Informative site count required for high confidence verdict
+    use_mixture_mle: true             # Use damage-aware folded-binomial phylogenetic mixture MLE across diagnostic panel
+    diagnostic_panel_path: "data/reference/diagnostic_sites_phylotree17.tsv" # Phylotree 17 panel with allele frequencies
+    end_trim_bp: 5                    # Hard-trim terminal bp on both read ends for ancient samples
+    damage_trim_bp: 10                # Asymmetrically mask residual 5' C->T and 3' G->A out to this distance (bp)
 
   thresholds:
     low_threshold: 0.02               # <= 2% contamination: Clean sample, standard calling approved

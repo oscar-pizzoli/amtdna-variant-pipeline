@@ -217,6 +217,7 @@ class ProcessManager:
         log_level: str,
         cache_mode: str = "reuse",
         handshake_timeout: float = 3.5,
+        contamination_method: Optional[str] = None,
     ) -> Tuple[bool, str]:
         """Launches detached supervisor with verified kernel handshake."""
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -244,6 +245,8 @@ class ProcessManager:
             "--cache-mode", cache_mode,
             "--log-level", log_level,
         ]
+        if contamination_method:
+            cmd.extend(["--contamination-method", contamination_method])
 
         env = os.environ.copy()
         env["PIPELINE_RUN_ID"] = run_id

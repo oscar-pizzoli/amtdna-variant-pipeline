@@ -71,6 +71,7 @@ def main() -> None:
     parser.add_argument("--input-dir", required=True)
     parser.add_argument("--cpu-budget-fraction", default="0.5")
     parser.add_argument("--cache-mode", default="reuse", choices=["prompt", "reuse", "overwrite"])
+    parser.add_argument("--contamination-method", default=None)
     parser.add_argument("--log-level", default="INFO")
     args, unknown = parser.parse_known_args()
 
@@ -103,16 +104,23 @@ def main() -> None:
 
     # 3. Setup output log stream
     archive_log = LOGS_DIR / f"{args.run_id}.log"
+    entry_script = PROJECT_ROOT / "run_complete_pipeline.py"
+    if not entry_script.is_file():
+        entry_script = PROJECT_ROOT / "src" / "scripts" / "run_complete_pipeline.py"
+
     cmd = [
         sys.executable,
         "-u",
-        str(PROJECT_ROOT / "scripts" / "run_complete_pipeline.py"),
+        str(entry_script),
         "--data-type", args.data_type,
         "--input-dir", args.input_dir,
         "--cpu-budget-fraction", args.cpu_budget_fraction,
         "--cache-mode", args.cache_mode,
         "--log-level", args.log_level,
-    ] + unknown
+    ]
+    if args.contamination_method:
+        cmd.extend(["--contamination-method", args.contamination_method])
+    cmd.extend(unknown)
 
     env = os.environ.copy()
     env["PIPELINE_RUN_ID"] = args.run_id

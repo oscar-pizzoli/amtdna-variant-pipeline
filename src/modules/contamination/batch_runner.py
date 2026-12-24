@@ -314,6 +314,7 @@ class ContaminationBatchRunner:
         reference_contig: str,
         output_dir: Path,
         orchestrator: ContaminationOrchestrator,
+        is_ancient: bool = True,
     ) -> Tuple[ContaminationEstimate, ModelQualityDiagnostics, Optional[Path]]:
         """Safely invokes DissentEngine handling dynamic signatures and missing policy attributes."""
         sig = inspect.signature(DissentEngine.run)
@@ -328,6 +329,9 @@ class ContaminationBatchRunner:
             d_kwargs["expected_contig"] = reference_contig
         elif "reference_contig" in sig.parameters:
             d_kwargs["reference_contig"] = reference_contig
+
+        if "is_ancient" in sig.parameters:
+            d_kwargs["is_ancient"] = is_ancient
 
         if "policy" in sig.parameters:
             pol = getattr(orchestrator.policy, "dissent", None)
@@ -365,8 +369,11 @@ class ContaminationBatchRunner:
         sample_out_dir.mkdir(parents=True, exist_ok=True)
         final_json_path = sample_out_dir / f"{sample_id}.contamination.json"
 
+        force_dissent = (orchestrator.policy.method == ContaminationMethod.DISSENT_SCREENING)
+        use_dissent_direct = force_dissent or (not is_ancient)
+
         # Dedicated centralized log directory
-        method_subdir = "schmutzi" if is_ancient else "dissent"
+        method_subdir = "dissent" if use_dissent_direct else "schmutzi"
         base_log_dir = log_dir or (output_dir.parent / "logs" / "contamination")
         sample_log_dir = base_log_dir / sample_id / method_subdir
         sample_log_dir.mkdir(parents=True, exist_ok=True)
@@ -382,7 +389,7 @@ class ContaminationBatchRunner:
             reference_fasta_sha256=orchestrator._compute_sha256(context.reference_fasta_path),
             fast_screen_applied=True if precomputed_fs else False,
             fast_screen_result=precomputed_fs,
-            full_bayesian_estimation_performed=is_ancient,
+            full_bayesian_estimation_performed=not use_dissent_direct,
             screened_without_full_quantification=False,
         )
         outputs = ContaminationOutputFiles(dissent_tsv=precomputed_tsv)
@@ -398,60 +405,67 @@ class ContaminationBatchRunner:
             orchestrator._save_contamination_json(result, final_json_path)
             return result
 
-        # Mandatory samtools calmd MD tag injection and atomic subsampling via SchmutziInputPreparer
-        ref_info = ReferenceInfo(
-            fasta_path=context.reference_fasta_path,
-            contig_name=context.reference_contig,
-            length_bp=context.reference_length_bp,
-        )
-
-        try:
-            (
-                schmutzi_ready_bam,
-                schmutzi_ready_bai,
-                was_subsampled,
-                orig_depth,
-                post_depth,
-            ) = SchmutziInputPreparer.prepare_bam_for_schmutzi(
-                sample_id=sample_id,
-                input_bam=context.input_bam_path,
-                reference_info=ref_info,
-                work_dir=sample_out_dir,
-                subsampling_policy=orchestrator.policy.subsampling,
-                threads=threads_per_sample,
-                allow_non_mt_contigs=True,
+        if use_dissent_direct:
+            # Preserve full-depth BAM and skip samtools calmd / 40x subsampling overhead on Dissent path
+            effective_bam = context.input_bam_path
+        else:
+            # Mandatory samtools calmd MD tag injection and atomic subsampling via SchmutziInputPreparer
+            ref_info = ReferenceInfo(
+                fasta_path=context.reference_fasta_path,
+                contig_name=context.reference_contig,
+                length_bp=context.reference_length_bp,
             )
-            effective_bam = schmutzi_ready_bam
-            outputs.schmutzi_ready_bam = schmutzi_ready_bam
-            outputs.schmutzi_ready_bai = schmutzi_ready_bai
 
-            if was_subsampled:
-                audit.subsampling_applied = True
-                audit.original_mean_depth = round(orig_depth, 2)
-                audit.downsampled_mean_depth = round(post_depth if post_depth is not None else orig_depth, 2)
-                if orig_depth > 0:
-                    audit.subsampling_fraction = round(
-                        orchestrator.policy.subsampling.target_depth / orig_depth, 4
-                    )
-        except Exception as prep_exc:
-            result.add_error(
-                ContaminationErrorCode.SCHMUTZI_EXECUTION_FAILED,
-                f"BAM preparation with samtools calmd failed: {prep_exc}",
-            )
-            result.audit = audit
-            result.outputs = outputs
-            result.mark_finished()
-            result.runtime_seconds = round(time.perf_counter() - t_task_start, 2)
-            orchestrator._save_contamination_json(result, final_json_path)
-            return result
+            try:
+                (
+                    schmutzi_ready_bam,
+                    schmutzi_ready_bai,
+                    was_subsampled,
+                    orig_depth,
+                    post_depth,
+                ) = SchmutziInputPreparer.prepare_bam_for_schmutzi(
+                    sample_id=sample_id,
+                    input_bam=context.input_bam_path,
+                    reference_info=ref_info,
+                    work_dir=sample_out_dir,
+                    subsampling_policy=orchestrator.policy.subsampling,
+                    threads=threads_per_sample,
+                    allow_non_mt_contigs=True,
+                )
+                effective_bam = schmutzi_ready_bam
+                outputs.schmutzi_ready_bam = schmutzi_ready_bam
+                outputs.schmutzi_ready_bai = schmutzi_ready_bai
+
+                if was_subsampled:
+                    audit.subsampling_applied = True
+                    audit.original_mean_depth = round(orig_depth, 2)
+                    audit.downsampled_mean_depth = round(post_depth if post_depth is not None else orig_depth, 2)
+                    if orig_depth > 0:
+                        audit.subsampling_fraction = round(
+                            orchestrator.policy.subsampling.target_depth / orig_depth, 4
+                        )
+            except Exception as prep_exc:
+                result.add_error(
+                    ContaminationErrorCode.SCHMUTZI_EXECUTION_FAILED,
+                    f"BAM preparation with samtools calmd failed: {prep_exc}",
+                )
+                result.audit = audit
+                result.outputs = outputs
+                result.mark_finished()
+                result.runtime_seconds = round(time.perf_counter() - t_task_start, 2)
+                orchestrator._save_contamination_json(result, final_json_path)
+                return result
 
         t_engine0 = time.perf_counter()
 
-        # ARCHITECTURAL BRANCHING: Direct routing to DissentEngine for modern/zero-damage mtDNA samples
-        if not is_ancient:
-            logger.info(
-                f"[{sample_id}] Direct routing to DissentEngine (Block 4: modern/zero-damage mtDNA certified)."
+        # ARCHITECTURAL BRANCHING: Direct routing to DissentEngine when configured or for modern/zero-damage mtDNA
+        if use_dissent_direct:
+            reason = (
+                "configured primary engine DISSENT_SCREENING"
+                if force_dissent
+                else "Block 4: modern/zero-damage mtDNA certified"
             )
+            logger.info(f"[{sample_id}] Direct routing to DissentEngine ({reason}).")
             try:
                 estimate, diagnostics, tsv_file = cls._invoke_dissent_engine(
                     sample_id=sample_id,
@@ -460,6 +474,7 @@ class ContaminationBatchRunner:
                     reference_contig=context.reference_contig,
                     output_dir=output_dir,
                     orchestrator=orchestrator,
+                    is_ancient=is_ancient,
                 )
                 audit.step_runtimes_seconds["dissent"] = round(time.perf_counter() - t_engine0, 2)
                 audit.step_runtimes_seconds["schmutzi"] = audit.step_runtimes_seconds["dissent"]

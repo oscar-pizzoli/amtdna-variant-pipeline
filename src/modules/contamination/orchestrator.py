@@ -144,6 +144,13 @@ class ContaminationOrchestrator:
         panel_path_str = fast_cfg.get("diagnostic_panel_path", "data/reference/diagnostic_sites_phylotree17.tsv")
         panel_path = self._resolve_path(panel_path_str, self.project_root / "data" / "reference" / "diagnostic_sites_phylotree17.tsv")
 
+        dissent_panel_str = dissent_cfg.get("diagnostic_panel_path") or panel_path_str
+        dissent_panel_path = self._resolve_path(dissent_panel_str, self.project_root / "data" / "reference" / "diagnostic_sites_phylotree17.tsv")
+
+        raw_method = str(contam_cfg.get("method", "SCHMUTZI")).strip().upper()
+        if raw_method == "DISSENT":
+            raw_method = "DISSENT_SCREENING"
+
         lib_treatment_val = schmutzi_cfg.get("library_treatment", "NONE")
         try:
             lib_treatment = LibraryTreatment(lib_treatment_val)
@@ -152,7 +159,7 @@ class ContaminationOrchestrator:
 
         return ContaminationPolicy(
             policy_id="contamination_standard_v2",
-            method=ContaminationMethod(contam_cfg.get("method", "SCHMUTZI")),
+            method=ContaminationMethod(raw_method),
             enabled=contam_cfg.get("enabled", True),
             allow_fallback_to_dissent=contam_cfg.get("allow_fallback_to_dissent", False),
             schmutzi=SchmutziPolicy(
@@ -169,6 +176,10 @@ class ContaminationOrchestrator:
                 noise_vaf_floor=dissent_cfg.get("noise_vaf_floor", 0.015),
                 base_min_dissenting_sites=dissent_cfg.get("base_min_dissenting_sites", 3),
                 dissent_high_confidence_min_sites=dissent_cfg.get("dissent_high_confidence_min_sites", 50),
+                use_mixture_mle=bool(dissent_cfg.get("use_mixture_mle", True)),
+                diagnostic_panel_path=dissent_panel_path,
+                end_trim_bp=int(dissent_cfg.get("end_trim_bp", 5)),
+                damage_trim_bp=int(dissent_cfg.get("damage_trim_bp", 10)),
             ),
             subsampling=SubsamplingPolicy(
                 enabled=subsample_cfg.get("enabled", True),
@@ -313,8 +324,12 @@ class ContaminationOrchestrator:
             self._save_contamination_json(result, final_json_path)
             return result
 
+        is_ancient = getattr(context, "is_ancient", True)
+        force_dissent = (self.policy.method == ContaminationMethod.DISSENT_SCREENING)
+
         # TIER 1: Pre-Screening Triage (Fast Screen)
-        if self.policy.fast_screening.enabled:
+        # Skip when DISSENT_SCREENING is explicitly selected to avoid redundant scan & spurious escalation warning
+        if self.policy.fast_screening.enabled and not force_dissent:
             logger.info(f"[{sample_id}] Running Tier 1 Fast Contamination Screen...")
             t_fs0 = time.perf_counter()
 
@@ -389,73 +404,87 @@ class ContaminationOrchestrator:
                 logger.warning(f"[{sample_id}] FAST_SCREEN insufficient data: {fs_res.interpretation}. Routing to Phase 2 modeling.")
                 result.add_warning(ContaminationWarningCode.FAST_SCREEN_INSUFFICIENT_DATA, fs_res.interpretation)
 
-        # TIER 2: Modeling (Schmutzi for Ancient mtDNA, Direct Dissent for Modern mtDNA)
-        is_ancient = getattr(context, "is_ancient", True)
-        logger.info(
-            f"[{sample_id}] Running Tier 2 Modeling "
-            f"({'Schmutzi Bayesian MCMC' if is_ancient else 'Direct DissentEngine'})..."
-        )
-        audit.full_bayesian_estimation_performed = is_ancient
+        # TIER 2: Modeling (Schmutzi for Ancient mtDNA unless DISSENT_SCREENING configured, Direct Dissent otherwise)
+        use_dissent_direct = force_dissent or (not is_ancient)
+        if force_dissent:
+            mode_label = "DissentEngine (configured primary method)"
+        elif not is_ancient:
+            mode_label = "Direct DissentEngine (modern/zero-damage mtDNA)"
+        else:
+            mode_label = "Schmutzi Bayesian MCMC"
+
+        logger.info(f"[{sample_id}] Running Tier 2 Modeling ({mode_label})...")
+        audit.full_bayesian_estimation_performed = not use_dissent_direct
         audit.screened_without_full_quantification = False
 
-        ref_info = ReferenceInfo(
-            fasta_path=context.reference_fasta_path,
-            contig_name=context.reference_contig,
-            length_bp=context.reference_length_bp,
-        )
-
-        try:
-            (
-                schmutzi_ready_bam,
-                schmutzi_ready_bai,
-                was_subsampled,
-                orig_depth,
-                post_depth,
-            ) = SchmutziInputPreparer.prepare_bam_for_schmutzi(
-                sample_id=sample_id,
-                input_bam=context.input_bam_path,
-                reference_info=ref_info,
-                work_dir=sample_out_dir,
-                subsampling_policy=self.policy.subsampling,
-                threads=self.policy.schmutzi.threads,
-                allow_non_mt_contigs=True,
+        if use_dissent_direct:
+            # Preserve full-depth BAM and avoid samtools calmd / 40x subsampling overhead on Dissent path
+            effective_bam = context.input_bam_path
+        else:
+            ref_info = ReferenceInfo(
+                fasta_path=context.reference_fasta_path,
+                contig_name=context.reference_contig,
+                length_bp=context.reference_length_bp,
             )
-            effective_bam = schmutzi_ready_bam
-            outputs.schmutzi_ready_bam = schmutzi_ready_bam
-            outputs.schmutzi_ready_bai = schmutzi_ready_bai
 
-            if was_subsampled:
-                audit.subsampling_applied = True
-                audit.original_mean_depth = round(orig_depth, 2)
-                audit.downsampled_mean_depth = round(post_depth if post_depth is not None else orig_depth, 2)
-                if orig_depth > 0:
-                    audit.subsampling_fraction = round(
-                        self.policy.subsampling.target_depth / orig_depth, 4
-                    )
-        except Exception as prep_exc:
-            result.add_error(
-                ContaminationErrorCode.PREPARER_FAILED,
-                f"BAM preparation with samtools calmd failed: {prep_exc}",
-            )
-            result.audit = audit
-            result.outputs = outputs
-            result.mark_finished()
-            result.runtime_seconds = round(time.perf_counter() - t_task_start, 2)
-            self._save_contamination_json(result, final_json_path)
-            return result
+            try:
+                (
+                    schmutzi_ready_bam,
+                    schmutzi_ready_bai,
+                    was_subsampled,
+                    orig_depth,
+                    post_depth,
+                ) = SchmutziInputPreparer.prepare_bam_for_schmutzi(
+                    sample_id=sample_id,
+                    input_bam=context.input_bam_path,
+                    reference_info=ref_info,
+                    work_dir=sample_out_dir,
+                    subsampling_policy=self.policy.subsampling,
+                    threads=self.policy.schmutzi.threads,
+                    allow_non_mt_contigs=True,
+                )
+                effective_bam = schmutzi_ready_bam
+                outputs.schmutzi_ready_bam = schmutzi_ready_bam
+                outputs.schmutzi_ready_bai = schmutzi_ready_bai
+
+                if was_subsampled:
+                    audit.subsampling_applied = True
+                    audit.original_mean_depth = round(orig_depth, 2)
+                    audit.downsampled_mean_depth = round(post_depth if post_depth is not None else orig_depth, 2)
+                    if orig_depth > 0:
+                        audit.subsampling_fraction = round(
+                            self.policy.subsampling.target_depth / orig_depth, 4
+                        )
+            except Exception as prep_exc:
+                result.add_error(
+                    ContaminationErrorCode.PREPARER_FAILED,
+                    f"BAM preparation with samtools calmd failed: {prep_exc}",
+                )
+                result.audit = audit
+                result.outputs = outputs
+                result.mark_finished()
+                result.runtime_seconds = round(time.perf_counter() - t_task_start, 2)
+                self._save_contamination_json(result, final_json_path)
+                return result
 
         t_engine0 = time.perf_counter()
 
-        if not is_ancient:
-            logger.info(f"[{sample_id}] Direct routing to DissentEngine (Block 4: modern/zero-damage mtDNA certified).")
+        if use_dissent_direct:
+            reason = (
+                "configured primary engine DISSENT_SCREENING"
+                if force_dissent
+                else "Block 4: modern/zero-damage mtDNA certified"
+            )
+            logger.info(f"[{sample_id}] Direct routing to DissentEngine ({reason}).")
             try:
                 estimate, diagnostics, tsv_file = DissentEngine.run(
                     sample_id=sample_id,
                     input_bam=effective_bam,
                     reference_fasta=context.reference_fasta_path,
-                    output_dir=sample_out_dir,
+                    output_dir=output_dir,
                     policy=self.policy.dissent,
                     expected_contig=context.reference_contig,
+                    is_ancient=is_ancient,
                 )
                 audit.step_runtimes_seconds["dissent"] = round(time.perf_counter() - t_engine0, 2)
                 outputs.dissent_tsv = tsv_file
@@ -500,9 +529,10 @@ class ContaminationOrchestrator:
                             sample_id=sample_id,
                             input_bam=effective_bam,
                             reference_fasta=context.reference_fasta_path,
-                            output_dir=sample_out_dir,
+                            output_dir=output_dir,
                             policy=self.policy.dissent,
                             expected_contig=context.reference_contig,
+                            is_ancient=is_ancient,
                         )
                         audit.step_runtimes_seconds["dissent"] = round(time.perf_counter() - t_engine0, 2)
                         audit.full_bayesian_estimation_performed = False

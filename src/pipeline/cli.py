@@ -74,6 +74,13 @@ def parse_arguments() -> argparse.Namespace:
         help="Override YAML output.cache_mode ('prompt', 'reuse', or 'overwrite').",
     )
     parser.add_argument(
+        "--contamination-method",
+        type=str,
+        default=None,
+        choices=["SCHMUTZI", "DISSENT_SCREENING", "DISSENT", "schmutzi", "dissent_screening", "dissent"],
+        help="Override Block 5 contamination engine. Default: 'SCHMUTZI' (Bayesian MCMC gold standard). Use 'DISSENT_SCREENING' or 'DISSENT' for fast Damage-Aware Mixture MLE (<1s/sample).",
+    )
+    parser.add_argument(
         "-l", "--log-level",
         type=str,
         default="INFO",
@@ -87,6 +94,10 @@ def parse_arguments() -> argparse.Namespace:
         args.cache_mode = "overwrite"
     if args.data_type:
         args.data_type = args.data_type.upper()
+    if args.contamination_method:
+        args.contamination_method = args.contamination_method.upper()
+        if args.contamination_method == "DISSENT":
+            args.contamination_method = "DISSENT_SCREENING"
     return args
 
 
@@ -126,6 +137,7 @@ def main() -> None:
             host_cores_override=args.host_cores,
             data_type_override=args.data_type,
             cache_mode_override=args.cache_mode,
+            contamination_method_override=args.contamination_method,
         )
 
         input_directory = resolve_input_directory(orchestrator, args.input_dir)

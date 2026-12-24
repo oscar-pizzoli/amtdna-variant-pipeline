@@ -105,6 +105,11 @@ out_cfg = config_data.get("output", {})
 results_dir = PROJECT_ROOT / out_cfg.get("results_dir", "results")
 operational_files_dir = PROJECT_ROOT / out_cfg.get("operational_files_dir", "operational_files")
 default_yaml_cache_mode = str(out_cfg.get("cache_mode", "prompt")).lower()
+default_yaml_contam_method = str(
+    config_data.get("contamination", {}).get("method", "SCHMUTZI")
+).strip().upper()
+if default_yaml_contam_method == "DISSENT":
+    default_yaml_contam_method = "DISSENT_SCREENING"
 
 master_dir = results_dir / "master_summary"
 reports_dir = results_dir / "reports_markdown"
@@ -120,6 +125,7 @@ def prompt_cache_decision_dialog(
     input_dir_arg: str,
     cpu_fraction: float,
     log_level: str,
+    contamination_method: Optional[str] = None,
 ) -> None:
     st.warning(
         f"Found pre-existing cached stages for **{len(detected_cache)} sample(s)** "
@@ -142,6 +148,7 @@ def prompt_cache_decision_dialog(
                 cpu_fraction=cpu_fraction,
                 log_level=log_level,
                 cache_mode="reuse",
+                contamination_method=contamination_method,
             )
             if success:
                 st.session_state["_launch_feedback"] = ("success", msg)
@@ -157,6 +164,7 @@ def prompt_cache_decision_dialog(
                 cpu_fraction=cpu_fraction,
                 log_level=log_level,
                 cache_mode="overwrite",
+                contamination_method=contamination_method,
             )
             if success:
                 st.session_state["_launch_feedback"] = ("success", msg)
@@ -307,6 +315,26 @@ cache_policy_choice = st.sidebar.selectbox(
     help="Default loaded from config/default_config.yaml (output.cache_mode).",
 )
 
+contam_method_options = ["SCHMUTZI", "DISSENT_SCREENING"]
+default_contam_idx = (
+    contam_method_options.index(default_yaml_contam_method)
+    if default_yaml_contam_method in contam_method_options
+    else 0
+)
+contam_method_labels = {
+    "SCHMUTZI": "SCHMUTZI (Bayesian MCMC — Gold Standard, Default)",
+    "DISSENT_SCREENING": "DISSENT_SCREENING (Damage-Aware Mixture MLE — Fast, <1s)",
+}
+
+contam_method_choice = st.sidebar.selectbox(
+    "Contamination Engine (Block 5)",
+    options=contam_method_options,
+    index=default_contam_idx,
+    format_func=lambda k: contam_method_labels.get(k, k),
+    disabled=is_running,
+    help="Schmutzi (Bayesian MCMC) is the default gold standard for ancient DNA. Select DissentEngine (Damage-Aware Mixture MLE) as a fast (<1s/sample) opt-in alternative.",
+)
+
 log_level = st.sidebar.selectbox(
     "Terminal Log Verbosity",
     ["INFO", "DEBUG", "WARNING", "ERROR", "CRITICAL"],
@@ -416,6 +444,7 @@ with tab_run:
                         input_dir_arg=pipeline_posix_arg,
                         cpu_fraction=cpu_fraction,
                         log_level=log_level,
+                        contamination_method=contam_method_choice,
                     )
                 else:
                     effective_mode = "reuse" if cache_policy_choice == "prompt" else cache_policy_choice
@@ -425,6 +454,7 @@ with tab_run:
                         cpu_fraction=cpu_fraction,
                         log_level=log_level,
                         cache_mode=effective_mode,
+                        contamination_method=contam_method_choice,
                     )
                     if success:
                         st.success(msg)

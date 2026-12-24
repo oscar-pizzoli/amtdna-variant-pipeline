@@ -263,3 +263,73 @@ class Block7Contract:
     def to_dict(self) -> Dict[str, Any]:
         """Generic serialization avoiding manual enum drift."""
         return to_json_serializable(asdict(self))
+
+    @classmethod
+    def from_dict(
+        cls,
+        data: Dict[str, Any],
+        default_sample_id: str = "",
+    ) -> "Block7Contract":
+        """Reconstruct a Block7Contract from cached JSON data with safe legacy fallbacks."""
+        def _parse_enum(enum_cls: Any, raw_val: Any, default_val: Any) -> Any:
+            if isinstance(raw_val, enum_cls):
+                return raw_val
+            if raw_val is not None:
+                try:
+                    return enum_cls(str(raw_val))
+                except ValueError:
+                    return default_val
+            return default_val
+
+        quality_margin_raw = data.get("quality_margin")
+        contam_frac_raw = data.get("contamination_fraction")
+        vcf_hg_raw = data.get("vcf_haplogroup")
+        vcf_conc_raw = data.get("vcf_concordant")
+        shift_supp_raw = data.get("subclade_shift_supported")
+
+        return cls(
+            sample_id=str(data.get("sample_id") or default_sample_id),
+            primary_haplogroup=str(data.get("primary_haplogroup") or "UNKNOWN"),
+            resolved_haplogroup=str(data.get("resolved_haplogroup") or "UNKNOWN"),
+            quality_score=float(data.get("quality_score", 0.0) or 0.0),
+            quality_margin=float(quality_margin_raw) if quality_margin_raw is not None else None,
+            haplogroup_status=_parse_enum(
+                HaplogroupStatus,
+                data.get("haplogroup_status"),
+                HaplogroupStatus.UNRESOLVED,
+            ),
+            overall_validation_status=_parse_enum(
+                OverallValidationStatus,
+                data.get("overall_validation_status"),
+                OverallValidationStatus.FAIL,
+            ),
+            tree_id=str(data.get("tree_id") or "unknown"),
+            tree_version=str(data.get("tree_version") or "unknown"),
+            metric=str(data.get("metric") or "KULCZYNSKI"),
+            contaminant_affinity=_parse_enum(
+                ContaminantAffinity,
+                data.get("contaminant_affinity"),
+                ContaminantAffinity.NOT_APPLICABLE,
+            ),
+            contamination_fraction=float(contam_frac_raw) if contam_frac_raw is not None else None,
+            vcf_haplogroup=str(vcf_hg_raw) if vcf_hg_raw is not None else None,
+            vcf_concordant=bool(vcf_conc_raw) if vcf_conc_raw is not None else None,
+            subclade_shift_detected=bool(data.get("subclade_shift_detected", False)),
+            subclade_shift_supported=bool(shift_supp_raw) if shift_supp_raw is not None else None,
+            fasta_sha256=str(data.get("fasta_sha256") or ""),
+            found_mutations=list(data.get("found_mutations") or []),
+            expected_mutations=list(data.get("expected_mutations") or []),
+            missing_mutations=list(data.get("missing_mutations") or []),
+            private_mutations=list(data.get("private_mutations") or []),
+            flags=list(data.get("flags") or []),
+            block4_contract_sha256=(
+                str(data["block4_contract_sha256"]) if data.get("block4_contract_sha256") is not None else None
+            ),
+            block5_contract_sha256=(
+                str(data["block5_contract_sha256"]) if data.get("block5_contract_sha256") is not None else None
+            ),
+            block6_contract_sha256=(
+                str(data["block6_contract_sha256"]) if data.get("block6_contract_sha256") is not None else None
+            ),
+            execution_time_seconds=float(data.get("execution_time_seconds", 0.0) or 0.0),
+        )

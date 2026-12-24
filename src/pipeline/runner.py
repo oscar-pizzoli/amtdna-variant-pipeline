@@ -119,6 +119,7 @@ class EndToEndPipelineRunner:
         host_cores_override: Optional[int] = None,
         data_type_override: Optional[str] = None,
         cache_mode_override: Optional[str] = None,
+        contamination_method_override: Optional[str] = None,
     ) -> None:
         self.project_root: Path = PROJECT_ROOT
         self.config_path = config_path or (PROJECT_ROOT / "config" / "default_config.yaml")
@@ -144,6 +145,16 @@ class EndToEndPipelineRunner:
         # Override data format from CLI or fallback to YAML
         raw_type = data_type_override or self.input_cfg.get("data_type", "FASTQ")
         self.data_type = str(raw_type).upper()
+
+        # Override contamination engine from CLI or fallback to YAML
+        raw_contam_method = str(
+            contamination_method_override or self.contam_cfg.get("method", "SCHMUTZI")
+        ).strip().upper()
+        if raw_contam_method == "DISSENT":
+            raw_contam_method = "DISSENT_SCREENING"
+        self.contamination_method = raw_contam_method
+        self.contam_cfg["method"] = self.contamination_method
+        self.config.setdefault("contamination", {})["method"] = self.contamination_method
 
         # Cache handling policy from YAML ('prompt', 'reuse', or 'overwrite')
         raw_cache_mode = cache_mode_override or self.out_cfg.get("cache_mode", "prompt")
@@ -440,7 +451,10 @@ class EndToEndPipelineRunner:
             force_recompute=self.force_recompute,
         )
 
-        dedup_bam = legacy_dir / f"{s_id}.filtered.dedup.bam"
+        raw_dedup_bam = legacy_dir / f"{s_id}.dedup.bam"
+        filtered_dedup_bam = legacy_dir / f"{s_id}.filtered.dedup.bam"
+        markdup_bam = legacy_dir / f"{s_id}.markdup.bam"
+        expected_bam = raw_dedup_bam if raw_dedup_bam.is_file() else filtered_dedup_bam
         b3_contract_json = legacy_dir / f"{s_id}.block3_contract.json"
 
         paths: List[Path] = []
@@ -478,12 +492,16 @@ class EndToEndPipelineRunner:
             processed_input_meta,
         )
 
-        if tracker.is_stage_valid("ALIGN_AND_DEDUP", [dedup_bam, b3_contract_json], aln_composite_hash):
-            logger.info(f"[{s_id}] Stage ALIGN_AND_DEDUP cached -> Reusing {dedup_bam.name}")
+        if tracker.is_stage_valid("ALIGN_AND_DEDUP", [expected_bam, b3_contract_json], aln_composite_hash):
+            logger.info(f"[{s_id}] Stage ALIGN_AND_DEDUP cached -> Reusing {expected_bam.name}")
             return AlignmentResult(
                 sample_id=s_id,
                 status=AlignmentStatus.PASS,
-                outputs=AlignmentOutputs(dedup_bam=dedup_bam, filtered_bam=dedup_bam),
+                outputs=AlignmentOutputs(
+                    dedup_bam=expected_bam,
+                    filtered_bam=filtered_dedup_bam if filtered_dedup_bam.is_file() else expected_bam,
+                    markdup_bam=markdup_bam if markdup_bam.is_file() else None,
+                ),
             )
 
         t0 = time.perf_counter()
@@ -517,7 +535,7 @@ class EndToEndPipelineRunner:
         target_bam = (
             (aln_res.outputs.dedup_bam if aln_res.outputs and aln_res.outputs.dedup_bam and aln_res.outputs.dedup_bam.is_file() else None)
             or (aln_res.outputs.filtered_bam if aln_res.outputs and aln_res.outputs.filtered_bam and aln_res.outputs.filtered_bam.is_file() else None)
-            or dedup_bam
+            or expected_bam
         )
 
         meta = {}
@@ -856,11 +874,13 @@ class EndToEndPipelineRunner:
         est = result.estimate
         diag = result.diagnostics
 
-        frac = getattr(est, "contamination_fraction", None) or getattr(est, "point_estimate", 0.0)
-        ci_low = getattr(est, "lower_bound_ci", None) or getattr(est, "ci_lower_95", frac)
-        ci_high = getattr(est, "upper_bound_ci", None) or getattr(est, "ci_upper_95", frac)
-        conf = getattr(est, "confidence", None)
-        conf_val = getattr(conf, "value", str(conf)) if conf else "MEDIUM"
+        frac = est.point_estimate if getattr(est, "point_estimate", None) is not None else 0.0
+        ci_low = getattr(est, "ci_lower_95", None)
+        ci_high = getattr(est, "ci_upper_95", None)
+        conf = (
+            getattr(diag, "estimation_confidence", None) if diag else None
+        ) or getattr(est, "confidence", None)
+        conf_val = getattr(conf, "value", str(conf)) if conf else "MODERATE"
 
         cat = getattr(result, "category", None) or (
             getattr(result.gating, "contamination_category", None) if getattr(result, "gating", None) else None
@@ -901,6 +921,7 @@ class EndToEndPipelineRunner:
         contract_data = {
             "sample_id": result.sample_id,
             "method_applied": method_val,
+            "contamination_estimate_source": method_val,
             "contamination_category": cat_val,
             "recommended_action": gating_action,
             "downstream_gating": gating_action,
@@ -908,6 +929,8 @@ class EndToEndPipelineRunner:
             "contamination_fraction": frac,
             "contamination_ci_lower": ci_low,
             "contamination_ci_upper": ci_high,
+            "ci_95_lower": ci_low,
+            "ci_95_upper": ci_high,
             "estimation_confidence": conf_val,
             "informative_positions_evaluated": getattr(diag, "informative_positions_evaluated", 0) if diag else 0,
             "mcmc_iterations": getattr(diag, "mcmc_iterations", 0) or getattr(diag, "iterations_run", 0) if diag else 0,
@@ -992,19 +1015,12 @@ class EndToEndPipelineRunner:
             with open(qc_json, "r", encoding="utf-8") as f:
                 qc_dict = json.load(f)
 
-            qc = ConsensusQC(
-                sample_id=sample_id,
-                input_bam_path=qc_dict.get("input_bam_path", ""),
-                consensus_fasta_sha256=qc_dict.get("consensus_fasta_sha256", ""),
-                mean_depth=qc_dict.get("mean_depth", 0.0),
-                covered_positions_fraction=qc_dict.get("covered_positions_fraction", 0.0),
-                n_fraction_canonical=qc_dict.get("n_fraction_canonical", 0.0),
-                iupac_fraction=qc_dict.get("iupac_fraction", 0.0),
-                heteroplasmy_sites_total=qc_dict.get("heteroplasmy_sites_total", 0),
-                heteroplasmy_sites_pass=qc_dict.get("heteroplasmy_sites_pass", 0),
-                heteroplasmy_sites_filtered=qc_dict.get("heteroplasmy_sites_filtered", 0),
-                gating_action=GatingAction(qc_dict.get("gating_action", "RESTRICT_HETEROPLASMY")),
-                execution_time_seconds=qc_dict.get("execution_time_seconds", 0.0),
+            qc = ConsensusQC.from_dict(
+                qc_dict,
+                default_sample_id=sample_id,
+                default_contig=self.reference_info.contig_name if self.reference_info else self.expected_contig,
+                default_ref_sha256=self.reference_info.file_sha256 if self.reference_info else self.ref_sha256,
+                default_ref_length=self.reference_info.length_bp if self.reference_info else self.expected_length,
             )
             return qc, canonical_fa, vcf_gz, b6_contract_json
 
@@ -1173,19 +1189,7 @@ class EndToEndPipelineRunner:
             with open(contract_json, "r", encoding="utf-8") as f:
                 c_dict = json.load(f)
 
-            return Block7Contract(
-                sample_id=sample_id,
-                primary_haplogroup=c_dict.get("primary_haplogroup", "UNKNOWN"),
-                resolved_haplogroup=c_dict.get("resolved_haplogroup", "UNKNOWN"),
-                quality_score=float(c_dict.get("quality_score", 0.0)),
-                quality_margin=c_dict.get("quality_margin"),
-                haplogroup_status=HaplogroupStatus(c_dict.get("haplogroup_status", "UNRESOLVED")),
-                overall_validation_status=OverallValidationStatus(c_dict.get("overall_validation_status", "FAIL")),
-                contaminant_affinity=ContaminantAffinity(c_dict.get("contaminant_affinity", "NOT_APPLICABLE")),
-                contamination_fraction=c_dict.get("contamination_fraction"),
-                fasta_sha256=c_dict.get("fasta_sha256", ""),
-                execution_time_seconds=float(c_dict.get("execution_time_seconds", 0.0)),
-            )
+            return Block7Contract.from_dict(c_dict, default_sample_id=sample_id)
 
         t0 = time.perf_counter()
         orchestrator = HaplogroupOrchestrator(config=self.config)
@@ -1316,6 +1320,7 @@ class EndToEndPipelineRunner:
         print(f"[*] Upstream Threads/Job : {self.alignment_threads} threads")
         print(f"[*] Schmutzi Workers     : {self.resource_alloc.max_schmutzi_workers} slots ({self.resource_alloc.threads_per_schmutzi_instance} threads/slot)")
         print(f"[*] Input Format         : {self.data_type}")
+        print(f"[*] Contamination Engine : {self.contamination_method}")
         print(f"[*] Cache Policy         : {effective_cache_mode.upper()}")
         print("=" * 115)
 

@@ -30,7 +30,7 @@ Reads are mapped to the rCRS using `bwa-aln` with seeding disabled (`-l 1000 -n 
 Cytosine deamination rates ($C \to T$ at $5'$ ends and $G \to A$ at $3'$ ends) and fragment length distributions are quantified via `mapDamage2`, alongside per-read degradation scoring via `PMDtools`. The module fits a Bayesian statistical model to downscale Phred quality scores on bases susceptible to post-mortem deamination—preventing ancient damage from triggering false-positive variant calls—and emits a sealed `block4_contract.json` classifying the specimen as `AUTHENTIC_ANCIENT_SUPPORTED`, `INCONCLUSIVE`, or `MODERN`.
 
 ### Block 5: Two-Tier Contamination Estimation & Gating (`ContaminationBatchRunner`)
-Contamination is evaluated in two stages. First, Tier 1 (*FastScreen*) measures allelic dissent across 354 diagnostic Phylotree loci, granting clean samples an immediate `FAST_CLEAR` bypass. Samples requiring deeper inspection enter Tier 2: certified ancient specimens are conditionally subsampled to ~40x depth, annotated with MD tags (`samtools calmd`), and modeled iteratively in `Schmutzi` against 197 modern contaminant mitogenomes, whereas modern or zero-damage samples are routed to `DissentEngine` to avoid division-by-zero singularities (`-nan`). Based on the estimated contamination, the block enforces strict biological gating for Block 6: unrestricted calling up to $2\%$ (`STANDARD_CALLING`), raised VAF thresholds ($\ge 25\%$) between $2\%$ and $5\%$ (`RESTRICT_HETEROPLASMY`), mandatory PMD filtering between $5\%$ and $10\%$ (`PMD_FILTERING_REQUIRED`), and automatic execution blocking above $10\%$ (`EXCLUDE_OR_MANUAL_REVIEW`).
+Contamination is evaluated in two stages. First, Tier 1 (*FastScreen*) measures allelic dissent across 354 diagnostic Phylotree loci, granting clean samples an immediate `FAST_CLEAR` bypass. Samples requiring deeper inspection enter Tier 2, where **`Schmutzi` is the default gold-standard estimator** for certified ancient specimens: BAMs are conditionally subsampled to ~40x depth, annotated with MD tags (`samtools calmd`), and modeled iteratively against 197 modern contaminant mitogenomes. As an **opt-in fast alternative** (`--contamination-method dissent`, Streamlit GUI, or `contamination.method: "DISSENT_SCREENING"`), researchers can select **`DissentEngine`** (Damage-Aware Phylogenetic Mixture MLE, `<1s/sample`). Modern or zero-damage samples are also routed automatically to `DissentEngine` to avoid division-by-zero singularities (`-nan`) in `contDeam.pl`. See **[Contamination Engines: Schmutzi (Default) vs. DissentEngine](#-contamination-engines-schmutzi-default-vs-dissentengine)** below for full algorithmic details. Based on the estimated contamination, the block enforces strict biological gating for Block 6: unrestricted calling up to $2\%$ (`STANDARD_CALLING`), raised VAF thresholds ($\ge 25\%$) between $2\%$ and $5\%$ (`RESTRICT_HETEROPLASMY`), mandatory PMD filtering between $5\%$ and $10\%$ (`PMD_FILTERING_REQUIRED`), and automatic execution blocking above $10\%$ (`EXCLUDE_OR_MANUAL_REVIEW`).
 
 ### Block 6: Dual-Stream Consensus & Heteroplasmy Calling (`ConsensusOrchestrator`)
 For all passing samples, the consensus engine emits a canonical sequence (`sample.consensus.fasta` with major alleles $\ge 80\%$), an ambiguity-coded sequence (`sample.consensus_iupac.fasta`) capturing sub-clonal variations, and a complete variant call file (`sample.variants.vcf.gz`) detailing depth, VAF, and strand bias. To prevent residual deamination from mimicking biological heteroplasmy, spatial damage filtration suppresses candidate variants near read termini (e.g., within 5 bp for Non-UDG libraries) and masks known homopolymer artifact regions (HVS-I/II poly-C tracts and the 3107N spacer).
@@ -40,6 +40,60 @@ Mitochondrial haplogroups are assigned via `HaploGrep3` against the Phylotree 17
 
 ### Block 8: Forensic Synthesis & Reporting (`SynthesisOrchestrator`)
 Before any final deliverable is written, Block 8 runs a 4-Tier Provenance Audit verifying contract completeness (Tier 1), physical file and EOF integrity (Tier 2), cross-stage numerical sanity (Tier 3), and the unbroken SHA-256 hash chain (Tier 4). Once validated, it populates the `results/` directory with self-contained Markdown forensic reports (`<SAMPLE_ID>.report.md`), cohort-wide canonical and IUPAC FASTA alignments, tidy mutation catalogs, QC summary tables, and the master `execution_manifest.json`.
+
+---
+
+## 🧪 Contamination Engines: Schmutzi (Default) vs. DissentEngine
+
+Block 5 supports two statistical contamination estimators: **`Schmutzi`** (full Bayesian MCMC) and **`DissentEngine`** (Damage-Aware Phylogenetic Mixture MLE). **`Schmutzi` is always the pipeline default** because it remains the established gold standard for ancient mtDNA authentication, endogenous consensus reconstruction, and contaminant haplogroup inference. **`DissentEngine`** is provided as a fast (`<1s/sample`), self-contained Python/NumPy **opt-in alternative** for rapid triage, large cohorts, modern DNA, or fast development iterations when running `Schmutzi` for 30–60 minutes per sample is impractical.
+
+### How `DissentEngine` Works (Damage-Aware Phylogenetic Mixture MLE)
+
+Rather than naively averaging minor allele frequencies across the entire mitogenome—which gets severely inflated by post-mortem cytosine deamination and sequencing noise in ancient samples—`DissentEngine` (`src/modules/contamination/dissent_engine.py`) implements a 5-step statistical pipeline:
+
+1. **Quality, Flag & Artifact Filtering**
+   Reads failing SAM quality flags (`0xF04`: unmapped, secondary, QC-fail, PCR duplicate, supplementary) or mapping quality (`MAPQ < 30`) and bases with `BQ < 30` are discarded. Known mtDNA homopolymer tracts and historical reference artifacts (`303–315`, `513–526`, `3105–3108`, `16182–16194`) are masked out.
+2. **Dual-Layer aDNA Damage Suppression** *(automatically enabled for ancient specimens, disabled for modern specimens)*
+   - Hard-trims the outermost `end_trim_bp` (default: `5 bp`) on both ends of every read.
+   - Asymmetrically masks residual damage-prone transitions (`5' C→T` and `3' G→A`) out to `damage_trim_bp` (default: `10 bp`) from fragment termini, eliminating deamination bias before allele counting.
+3. **Empirical Background Error Calibration**
+   Measures sequencing/damage error rates directly from non-diagnostic monomorphic mtDNA sites, separating deamination-prone `C/G` loci ($\varepsilon_{CG}$) from `A/T` loci ($\varepsilon_{AT}$).
+4. **Phylotree 17 Diagnostic Mixture Model (354 Sites)**
+   Loads population allele frequencies from `data/reference/diagnostic_sites_phylotree17.tsv` (built from the 197-mitogenome database). Each diagnostic locus $i$ receives a prior probability $p_{\text{diff}, i} = 1 - f_i(\text{major})$ that a random modern contaminant carries a different allele from the sample's major allele. Across a contamination grid $c \in [0\%, 50\%]$ ($0.1\%$ step size), the engine computes a two-component **folded-binomial mixture log-likelihood** combining:
+   - *Non-divergent sites* (same allele in endogenous and contaminant DNA): minor allele probability $\varepsilon_i$.
+   - *Divergent sites* (different allele carried by contaminant): expected minor allele probability $p_{\text{cont}}(c) = c(1 - \varepsilon_i) + (1 - c)\varepsilon_i$.
+5. **MLE Point Estimate, 95% CI, Multi-Contaminant Check & Gating**
+   The point estimate $\hat{c} = \arg\max_c \ell(c)$ is paired with a 95% profile-likelihood confidence interval ($\ell(c) \ge \ell(\hat{c}) - 1.92$), and sites showing multiple minor alleles are flagged as possible multi-contaminant mixtures. The result flows into the **exact same Block 5→6 gating thresholds** (`STANDARD_CALLING`, `RESTRICT_HETEROPLASMY`, `PMD_FILTERING_REQUIRED`, `EXCLUDE_OR_MANUAL_REVIEW`). *(If fewer than 10 diagnostic panel sites are covered—e.g., on short or non-rCRS contigs—`DissentEngine` falls back automatically to genome-wide allelic dissent scanning.)*
+
+### Comparison: `Schmutzi` vs. `DissentEngine`
+
+| Feature | `Schmutzi` (**Default**) | `DissentEngine` (Opt-in) |
+| :--- | :--- | :--- |
+| **Pipeline Default** | **Yes — Gold Standard** | No — opt-in via CLI / GUI / YAML *(auto-used for modern/zero-damage DNA)* |
+| **Statistical Model** | Iterative Bayesian MCMC (`contDeam.pl` + `schmutzi.pl`) | Damage-aware folded-binomial phylogenetic mixture MLE (354 diagnostic sites) |
+| **Typical Runtime** | ~30–60 min / sample | **< 1 s / sample** |
+| **Observed Parity (`EGIZIANOANTICO1`)** | `1.00%` (95% CI: `[0.00%, 2.00%]`) | `1.10%` (95% CI: `[0.70%, 1.70%]`) in `0.73s` (`336/354` sites, `122.8x`) |
+| **Contaminant Haplogroup Inference** | **Yes** (used by Block 7 cross-audit) | No |
+| **Endogenous Consensus Reconstruction** | **Yes** (under heavy contamination) | No |
+| **External Dependencies** | Compiled C++/Perl/R binaries + 197 DB | Pure Python / NumPy / pysam |
+| **Best Use Case** | Publication-grade ancient DNA & final forensic reporting | Rapid triage, large cohorts, modern samples, fast iteration |
+
+### Limitations & When to Keep `Schmutzi`
+Because **`Schmutzi` is the gold standard**, keep the default setting whenever:
+- Producing **final publication-grade or forensic reports** for authentic ancient specimens.
+- You need **putative contaminant haplogroups** for the Block 7 lineage cross-audit.
+- Endogenous and contaminant lineages may be **very closely related** (fewer divergent sites among the 354 diagnostic loci).
+- Contamination is high (**$> 20\%$**) and you may need Bayesian endogenous consensus separation.
+
+### How to Select an Engine
+- **Default (`SCHMUTZI`)**: Run `python run_complete_pipeline.py` with no extra flag (or keep `contamination.method: "SCHMUTZI"` in `config/default_config.yaml`).
+- **Opt-in `DissentEngine` via CLI**:
+  ```bash
+  python run_complete_pipeline.py --contamination-method dissent
+  # (or --contamination-method DISSENT_SCREENING)
+  ```
+- **Opt-in `DissentEngine` via YAML**: Set `contamination.method: "DISSENT_SCREENING"` in `config/default_config.yaml`.
+- **Opt-in `DissentEngine` via Streamlit GUI**: Use the **`Contamination Engine (Block 5)`** dropdown in the left sidebar (defaults to `SCHMUTZI`).
 
 ---
 
@@ -142,7 +196,7 @@ conda activate adna_qc
 streamlit run src/gui/app.py --server.port 8501
 ```
 
-Once the HUD opens in your browser, use the left sidebar to select your Sequence Input Mode (`FASTQ` or `BAM`), enter your Input Directory (both Windows paths like `C:\data\samples` and Linux POSIX paths are translated automatically), pick a Cache Policy (`Ask on Start`, `Reuse`, or `Overwrite`), and click **`▶ Start Pipeline`** to monitor live logs and inspect the Cohort QC Dashboard.
+Once the HUD opens in your browser, use the left sidebar to select your Sequence Input Mode (`FASTQ` or `BAM`), enter your Input Directory (both Windows paths like `C:\data\samples` and Linux POSIX paths are translated automatically), pick a Cache Policy (`Ask on Start`, `Reuse`, or `Overwrite`), choose the **Contamination Engine (Block 5)** (defaults to **`SCHMUTZI`**, with `DISSENT_SCREENING` available as a fast `<1s/sample` opt-in option), and click **`▶ Start Pipeline`** to monitor live logs and inspect the Cohort QC Dashboard.
 
 ### Option 2: Command-Line Interface (CLI & HPC Batch Jobs)
 Windows users can double-click `Windows_Startup/run_pipeline_cli.bat` to run the CLI directly in Command Prompt, or run the following commands inside the Ubuntu / WSL2 terminal.
@@ -180,6 +234,13 @@ To non-interactively reuse existing valid cache deliverables (`-u` / `--use-cach
 ```bash
 python run_complete_pipeline.py -d FASTQ -u
 ```
+
+To opt into the fast Damage-Aware Mixture MLE `DissentEngine` instead of the default `SCHMUTZI` gold standard:
+
+```bash
+python run_complete_pipeline.py -d FASTQ --contamination-method dissent
+```
+*(Omitting `--contamination-method` always runs `SCHMUTZI` by default, as configured in `config/default_config.yaml`.)*
 
 To run with a custom configuration file:
 
@@ -322,7 +383,8 @@ damage:
 ```yaml
 contamination:
   enabled: true                       # Enable contamination estimation framework
-  method: "SCHMUTZI"                  # Primary estimation engine: 'SCHMUTZI'
+  method: "SCHMUTZI"                  # Default gold standard: 'SCHMUTZI' (Bayesian MCMC); opt-in fast alternative: 'DISSENT_SCREENING'
+  allow_fallback_to_dissent: false    # If true, falls back to DissentEngine if Schmutzi fails
 
   fast_screening:
     enabled: true                     # Pre-screen samples against 354 diagnostic Phylotree sites
@@ -336,6 +398,16 @@ contamination:
   schmutzi:
     database_path: "data/reference/schmutzi_db/197" # Allele frequency database of 197 contaminants
     threads: 3                        # Dedicated threads per Schmutzi instance
+
+  dissent:
+    min_base_quality: 30              # Minimum Phred base quality for DissentEngine
+    min_mapping_quality: 30           # Minimum MAPQ for DissentEngine
+    min_depth_per_site: 10            # Minimum site depth for evaluation
+    noise_vaf_floor: 0.015            # Stochastic background noise floor (1.5% VAF)
+    use_mixture_mle: true             # Enable damage-aware folded-binomial phylogenetic mixture MLE
+    diagnostic_panel_path: "data/reference/diagnostic_sites_phylotree17.tsv"
+    end_trim_bp: 5                    # Hard-trim terminal bp on both read ends for ancient samples
+    damage_trim_bp: 10                # Asymmetrically mask residual 5' C->T and 3' G->A out to this distance (bp)
 
   thresholds:
     low_threshold: 0.02               # <= 2% contamination: Clean sample, standard calling approved
@@ -456,7 +528,20 @@ Launch with:
 python run_complete_pipeline.py -d BAM
 ```
 
----
+#### Recipe D: Fast Cohort Contamination Triage (`DissentEngine`, Opt-in)
+Keep `method: "SCHMUTZI"` as the default for final production runs; use `DISSENT_SCREENING` when rapidly triaging large cohorts before confirming borderline or publication samples with `Schmutzi`:
+```yaml
+contamination:
+  method: "DISSENT_SCREENING"
+  dissent:
+    use_mixture_mle: true
+    end_trim_bp: 5
+    damage_trim_bp: 10
+```
+Or keep `config/default_config.yaml` unchanged on `SCHMUTZI` and override per run via CLI:
+```bash
+python run_complete_pipeline.py -d FASTQ --contamination-method dissent
+```
 
 ---
 

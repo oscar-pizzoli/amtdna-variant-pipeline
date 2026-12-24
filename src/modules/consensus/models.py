@@ -7,7 +7,7 @@ excluded blacklist intervals, strict input sanitization, and cryptographic prove
 from dataclasses import dataclass, field
 from enum import Enum
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from src.modules.consensus.enums import (
     CallStatus,
@@ -418,3 +418,125 @@ class ConsensusQC:
     policy_version: str
     execution_time_seconds: float
     heteroplasmy_details: Dict[str, HeteroplasmySiteDetail] = field(default_factory=dict)
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Serialize global consensus QC metrics into a JSON-safe dictionary."""
+        return {
+            "sample_id": self.sample_id,
+            "input_bam_path": self.input_bam_path,
+            "input_bam_sha256": self.input_bam_sha256,
+            "reference_contig": self.reference_contig,
+            "reference_sha256": self.reference_sha256,
+            "reference_length": self.reference_length,
+            "consensus_fasta_sha256": self.consensus_fasta_sha256,
+            "mean_depth": round(self.mean_depth, 2),
+            "covered_positions_fraction": round(self.covered_positions_fraction, 4),
+            "n_fraction_canonical": round(self.n_fraction_canonical, 4),
+            "iupac_fraction": round(self.iupac_fraction, 4),
+            "heteroplasmy_sites_total": self.heteroplasmy_sites_total,
+            "heteroplasmy_sites_pass": self.heteroplasmy_sites_pass,
+            "heteroplasmy_sites_filtered": self.heteroplasmy_sites_filtered,
+            "regions": [
+                {
+                    "name": r.name,
+                    "start": r.start,
+                    "end": r.end,
+                    "mean_depth": round(r.mean_depth, 2),
+                    "covered_fraction": round(r.covered_fraction, 4),
+                }
+                for r in self.regions
+            ],
+            "gating_action": self.gating_action.value if isinstance(self.gating_action, Enum) else str(self.gating_action),
+            "software_version": self.software_version,
+            "policy_version": self.policy_version,
+            "execution_time_seconds": round(self.execution_time_seconds, 2),
+            "heteroplasmy_details": {
+                str(pos): {
+                    "position": detail.position,
+                    "ref": detail.ref,
+                    "alt": detail.alt,
+                    "depth": detail.depth,
+                    "vaf": round(detail.vaf, 4),
+                    "internal_support_count": detail.internal_support_count,
+                    "terminal_support_count": detail.terminal_support_count,
+                    "spatial_damage_suspect": detail.spatial_damage_suspect,
+                }
+                for pos, detail in self.heteroplasmy_details.items()
+            },
+        }
+
+    @classmethod
+    def from_dict(
+        cls,
+        data: Dict[str, Any],
+        default_sample_id: str = "",
+        default_contig: str = "NC_012920.1",
+        default_ref_sha256: str = "",
+        default_ref_length: int = 16569,
+    ) -> "ConsensusQC":
+        """Reconstruct a ConsensusQC object from cached JSON data with safe legacy fallbacks."""
+        raw_gating = data.get("gating_action")
+        if isinstance(raw_gating, GatingAction):
+            gating_action = raw_gating
+        elif raw_gating is not None:
+            try:
+                gating_action = GatingAction(str(raw_gating))
+            except ValueError:
+                gating_action = GatingAction.RESTRICT_HETEROPLASMY
+        else:
+            gating_action = GatingAction.RESTRICT_HETEROPLASMY
+
+        regions: List[RegionCoverage] = []
+        for item in data.get("regions") or []:
+            if isinstance(item, RegionCoverage):
+                regions.append(item)
+            elif isinstance(item, dict):
+                regions.append(
+                    RegionCoverage(
+                        name=str(item.get("name", "")),
+                        start=int(item.get("start", 0) or 0),
+                        end=int(item.get("end", 0) or 0),
+                        mean_depth=float(item.get("mean_depth", 0.0) or 0.0),
+                        covered_fraction=float(item.get("covered_fraction", 0.0) or 0.0),
+                    )
+                )
+
+        heteroplasmy_details: Dict[str, HeteroplasmySiteDetail] = {}
+        for pos_key, detail in (data.get("heteroplasmy_details") or {}).items():
+            if isinstance(detail, HeteroplasmySiteDetail):
+                heteroplasmy_details[str(pos_key)] = detail
+            elif isinstance(detail, dict):
+                heteroplasmy_details[str(pos_key)] = HeteroplasmySiteDetail(
+                    position=int(detail.get("position", 0) or 0),
+                    ref=str(detail.get("ref", "")),
+                    alt=str(detail.get("alt", "")),
+                    depth=int(detail.get("depth", 0) or 0),
+                    vaf=float(detail.get("vaf", 0.0) or 0.0),
+                    internal_support_count=int(detail.get("internal_support_count", 0) or 0),
+                    terminal_support_count=int(detail.get("terminal_support_count", 0) or 0),
+                    spatial_damage_suspect=bool(detail.get("spatial_damage_suspect", False)),
+                )
+
+        ref_length_raw = data.get("reference_length")
+        return cls(
+            sample_id=str(data.get("sample_id") or default_sample_id),
+            input_bam_path=str(data.get("input_bam_path") or ""),
+            input_bam_sha256=str(data.get("input_bam_sha256") or ""),
+            reference_contig=str(data.get("reference_contig") or default_contig),
+            reference_sha256=str(data.get("reference_sha256") or default_ref_sha256),
+            reference_length=int(ref_length_raw) if ref_length_raw is not None else int(default_ref_length),
+            consensus_fasta_sha256=str(data.get("consensus_fasta_sha256") or ""),
+            mean_depth=float(data.get("mean_depth", 0.0) or 0.0),
+            covered_positions_fraction=float(data.get("covered_positions_fraction", 0.0) or 0.0),
+            n_fraction_canonical=float(data.get("n_fraction_canonical", 0.0) or 0.0),
+            iupac_fraction=float(data.get("iupac_fraction", 0.0) or 0.0),
+            heteroplasmy_sites_total=int(data.get("heteroplasmy_sites_total", 0) or 0),
+            heteroplasmy_sites_pass=int(data.get("heteroplasmy_sites_pass", 0) or 0),
+            heteroplasmy_sites_filtered=int(data.get("heteroplasmy_sites_filtered", 0) or 0),
+            regions=regions,
+            gating_action=gating_action,
+            software_version=str(data.get("software_version") or "unknown"),
+            policy_version=str(data.get("policy_version") or "unknown"),
+            execution_time_seconds=float(data.get("execution_time_seconds", 0.0) or 0.0),
+            heteroplasmy_details=heteroplasmy_details,
+        )
