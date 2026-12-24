@@ -40,6 +40,8 @@ dependencies:
   - r-ggplot2
   - r-foreach
   - r-iterators
+  - r-fitdistrplus
+  - r-mass
 
   # ----------------------------------------------------------------------------
   # Python Core Libraries & Data Structures (Conda)

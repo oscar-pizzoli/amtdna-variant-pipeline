@@ -74,13 +74,13 @@ bash setup.sh
 
 #### What `setup.sh` does automatically:
 1. **Detects Conda**: Locates and hooks Conda/Miniconda into the subshell environment.
-2. **System Prerequisites**: Verifies essential tools (`curl`, `git`, `bzip2`, `unzip`, `ca-certificates`).
+2. **System Prerequisites**: Verifies and installs essential Debian/Ubuntu tools and C++/CMake build dependencies (`curl`, `wget`, `git`, `bzip2`, `unzip`, `ca-certificates`, `build-essential`, `cmake`, `zlib1g-dev`, `libbz2-dev`, `liblzma-dev`, `perl`).
 3. **Conda Channels**: Configures `conda-forge`, `bioconda`, and `defaults` with flexible priority.
-4. **Environment Creation**: Builds or updates the `adna_qc` Conda environment from `environment.yml` and `requirements.txt`.
+4. **Environment Creation**: Builds or updates the `adna_qc` Conda environment from `environment.yml` and `requirements.txt` (including `r-fitdistrplus` and `r-mass` for Schmutzi).
 5. **Reference Genome**: Downloads canonical rCRS (`NC_012920.1`) and builds `samtools faidx` and `bwa index` files.
-6. **Contaminant Database**: Clones and installs the official Schmutzi 197 allele frequency database into `data/reference/schmutzi_db/197`.
+6. **Schmutzi & Contaminant Database**: Clones `grenaud/schmutzi` recursively into `$CONDA_PREFIX/opt/schmutzi`, compiles `make` and `make -C src/splitEndoVsCont`, symlinks `contDeam.pl`, `schmutzi.pl`, and helper binaries into `$CONDA_PREFIX/bin`, and installs the 197 allele frequency database into `data/reference/schmutzi_db/197`.
 7. **Diagnostic Panel**: Generates the 354-site Phylotree 17 pre-screening panel (`data/reference/diagnostic_sites_phylotree17.tsv`).
-8. **Workspace & Self-Test**: Creates standard folders (`data/raw_fastq`, `data/raw_bam`, `operational_files`, `results`, `logs`) and runs a pre-flight CLI verification test.
+8. **Workspace & Self-Test**: Creates standard folders (`data/raw_fastq`, `data/raw_bam`, `operational_files`, `results`, `logs`), verifies required bioinformatics tools in `PATH` (`bwa`, `samtools`, `bcftools`, `AdapterRemoval`, `mapDamage`, `haplogrep3`, `contDeam.pl`, `schmutzi.pl`), and runs a pre-flight CLI verification test.
 
 ---
 
@@ -104,12 +104,20 @@ If you prefer to run each setup command manually instead of using `setup.sh`:
    bwa index data/reference/rCRS.fasta
    ```
 
-3. **Install the Schmutzi 197 database**:
+3. **Compile and install Schmutzi & the 197 database** (Schmutzi is not distributed on Bioconda):
    ```bash
-   git clone --depth 1 "https://github.com/grenaud/schmutzi.git" /tmp/schmutzi_repo
-   cp -r /tmp/schmutzi_repo/share/schmutzi/alleleFreqMT/197 data/reference/schmutzi_db/
-   rm -rf /tmp/schmutzi_repo
+   sudo apt update && sudo apt install -y build-essential cmake zlib1g-dev libbz2-dev liblzma-dev perl
+   git clone --recursive "https://github.com/grenaud/schmutzi.git" "$CONDA_PREFIX/opt/schmutzi"
+   cd "$CONDA_PREFIX/opt/schmutzi"
+   make && make -C src/splitEndoVsCont
+   for f in contDeam.pl schmutzi.pl posteriorDeam.R approxDist.R endoCaller mtCont bam2prof contDeam insertSize countRecords log2freq logs2pos log2fasta damage2profile subSampleBAM bam2makeSchmutzi.pl; do
+       ln -sf "$CONDA_PREFIX/opt/schmutzi/src/$f" "$CONDA_PREFIX/bin/$f"
+   done
+   ln -sf "$CONDA_PREFIX/opt/schmutzi/src/splitEndoVsCont/poshap2splitbam" "$CONDA_PREFIX/bin/poshap2splitbam"
+   cd -
+   cp -r "$CONDA_PREFIX/opt/schmutzi/share/schmutzi/alleleFreqMT/197" data/reference/schmutzi_db/
    ```
+   *(Note: symlinks preserve `abs_path($0)` inside `contDeam.pl` and `schmutzi.pl` so sibling binaries and `splitEndoVsCont/poshap2splitbam` are resolved correctly. On Ubuntu 24.04+ with GCC 13+, `setup.sh` automatically injects `-std=gnu++14 -include cstdint -fpermissive` and `CMAKE_POLICY_VERSION_MINIMUM=3.5` during compilation.)*
 
 4. **Build the Phylotree 17 diagnostic panel**:
    ```bash

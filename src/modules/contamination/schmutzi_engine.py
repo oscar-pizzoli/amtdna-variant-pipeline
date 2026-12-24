@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
 import uuid
@@ -112,12 +113,28 @@ class SchmutziEngine:
             return False
 
     @classmethod
+    def _resolve_tool_path(cls, tool_name: str) -> Optional[str]:
+        """Resolves a Schmutzi executable in PATH or standard Conda/system install prefixes."""
+        found = shutil.which(tool_name)
+        if found:
+            return found
+        candidates = [
+            Path(sys.prefix) / "bin" / tool_name,
+            Path(sys.prefix) / "opt" / "schmutzi" / "src" / tool_name,
+            Path("/opt/schmutzi/src") / tool_name,
+        ]
+        for cand in candidates:
+            if cand.is_file() and os.access(cand, os.X_OK):
+                return str(cand)
+        return None
+
+    @classmethod
     def get_binary_name(cls) -> Optional[str]:
-        """Detects if schmutzi is available via Docker image or local binary in PATH."""
+        """Detects if schmutzi is available via Docker image or local binary."""
         if cls.is_docker_available():
             return f"docker:{cls.DOCKER_IMAGE}"
         for candidate in ["schmutzi.pl", "schmutzi"]:
-            if shutil.which(candidate):
+            if cls._resolve_tool_path(candidate):
                 return candidate
         return None
 
@@ -127,7 +144,7 @@ class SchmutziEngine:
         if cls.is_docker_available():
             return "docker-container-latest"
 
-        binary = shutil.which("schmutzi.pl") or shutil.which("schmutzi")
+        binary = cls._resolve_tool_path("schmutzi.pl") or cls._resolve_tool_path("schmutzi")
         if not binary:
             return "not_found"
 
@@ -494,7 +511,7 @@ class SchmutziEngine:
     @classmethod
     def patch_posterior_deam(cls) -> bool:
         """Ensures posteriorDeam.R correctly interprets newline escape sequences in plot titles."""
-        r_bin = shutil.which("posteriorDeam.R")
+        r_bin = cls._resolve_tool_path("posteriorDeam.R")
         if not r_bin:
             return False
         try:
@@ -558,12 +575,25 @@ class SchmutziEngine:
             else str(policy.library_treatment)
         ).upper()
 
+        use_docker = cls.is_docker_available()
+
         # PHASE 1: contDeam.pl (executed only if use_deam_prior is True)
         if active_use_deam:
+            cont_deam_bin = "contDeam.pl"
+            if not use_docker:
+                resolved_cont_deam = cls._resolve_tool_path("contDeam.pl")
+                if not resolved_cont_deam:
+                    raise SchmutziExecutionError(
+                        "Required Schmutzi executable 'contDeam.pl' was not found in PATH or in the active Conda environment. "
+                        "Schmutzi is not distributed via Bioconda and must be compiled from source: "
+                        "run 'bash setup.sh' from the repository root to compile and install Schmutzi."
+                    )
+                cont_deam_bin = resolved_cont_deam
+
             is_single = "SINGLE" in lib_val
             lib_str = "single" if is_single else "double"
             raw_cmd_deam = [
-                "contDeam.pl",
+                cont_deam_bin,
                 "--library", lib_str,
                 "--out", str(prefix),
                 "--ref", str(reference_fasta),
@@ -574,7 +604,7 @@ class SchmutziEngine:
                 raw_cmd_deam, repo_root, sample_id=sample_id, stage="contdeam"
             )
 
-            logger.info(f"[{sample_id}] [Phase 1/2] Executing contDeam.pl (library={lib_str}, container={cls.is_docker_available()})...")
+            logger.info(f"[{sample_id}] [Phase 1/2] Executing contDeam.pl (library={lib_str}, container={use_docker})...")
             logger.info(f"[{sample_id}] Invocation: {' '.join(exec_cmd_deam)}")
             executed_commands.append(" ".join(exec_cmd_deam))
 
@@ -608,8 +638,18 @@ class SchmutziEngine:
             logger.info(f"[{sample_id}] [Phase 1/2] Skipping contDeam (modern/zero-damage mode configured).")
 
         # PHASE 2: schmutzi.pl
+        schmutzi_bin = "schmutzi.pl"
+        if not use_docker:
+            resolved_schmutzi = cls._resolve_tool_path("schmutzi.pl") or cls._resolve_tool_path("schmutzi")
+            if not resolved_schmutzi:
+                raise SchmutziExecutionError(
+                    "Required Schmutzi executable 'schmutzi.pl' was not found in PATH or in the active Conda environment. "
+                    "Run 'bash setup.sh' from the repository root to compile and install Schmutzi."
+                )
+            schmutzi_bin = resolved_schmutzi
+
         raw_cmd_schmutzi = [
-            "schmutzi.pl",
+            schmutzi_bin,
             "--t", str(policy.threads),
             "--ref", str(reference_fasta),
         ]
