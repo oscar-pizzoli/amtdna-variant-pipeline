@@ -118,10 +118,20 @@ class SchmutziInputPreparer:
         return res.returncode == 0
 
     @classmethod
-    def ensure_bai_index(cls, bam_path: Path, reference_contig: Optional[str] = None, threads: int = 4) -> Path:
+    def ensure_bai_index(
+        cls,
+        bam_path: Path,
+        reference_contig: Optional[str] = None,
+        threads: int = 4,
+        force_reindex: bool = False,
+    ) -> Path:
         """Ensures a valid, queryable BAI index exists."""
         bai_path = Path(f"{bam_path}.bai")
-        needs_index = not bai_path.is_file() or bai_path.stat().st_mtime < bam_path.stat().st_mtime
+        needs_index = (
+            force_reindex
+            or not bai_path.is_file()
+            or bai_path.stat().st_mtime < bam_path.stat().st_mtime
+        )
 
         if needs_index:
             try:
@@ -204,7 +214,7 @@ class SchmutziInputPreparer:
         if res.returncode != 0:
             raise SchmutziPreparationError(f"samtools subsampling failed: {res.stderr.strip()}")
 
-        cls.ensure_bai_index(output_bam, threads=threads)
+        cls.ensure_bai_index(output_bam, threads=threads, force_reindex=True)
 
     @classmethod
     def validate_bam_structure(
@@ -332,7 +342,7 @@ class SchmutziInputPreparer:
         subsampling_policy: Optional[SubsamplingPolicy] = None,
         threads: int = 4,
         allow_non_mt_contigs: bool = False,
-        force_calmd: bool = False,
+        force_calmd: bool = True,
     ) -> Tuple[Path, Path, bool, float, Optional[float]]:
         """Prepares and validates BAM strictly for schmutzi."""
         if not input_bam.is_file() or input_bam.stat().st_size == 0:
@@ -345,16 +355,30 @@ class SchmutziInputPreparer:
         )
 
         work_dir.mkdir(parents=True, exist_ok=True)
+        sub_pol = subsampling_policy or SubsamplingPolicy(enabled=False)
 
-        if not force_calmd and cls.sample_md_tags_present(input_bam):
+        if not force_calmd and not sub_pol.enabled and cls.sample_md_tags_present(input_bam):
             target_bam = work_dir / f"{sample_id}.schmutzi_ready.bam"
+            resolved_input = input_bam.resolve()
+            if target_bam.is_symlink() and target_bam.resolve() != resolved_input:
+                target_bam.unlink()
             if not target_bam.exists():
                 try:
-                    target_bam.symlink_to(input_bam.resolve())
+                    target_bam.symlink_to(resolved_input)
                 except Exception:
                     shutil.copyfile(input_bam, target_bam)
-            target_bai = cls.ensure_bai_index(target_bam, reference_info.contig_name, threads)
-            return target_bam, target_bai, False, 10.0, None
+            target_bai = cls.ensure_bai_index(
+                target_bam,
+                reference_info.contig_name,
+                threads,
+                force_reindex=False,
+            )
+            orig_depth = cls.compute_contig_mean_depth(
+                bam_path=input_bam,
+                contig_name=reference_info.contig_name,
+                contig_length=reference_info.length_bp,
+            )
+            return target_bam, target_bai, False, orig_depth, None
 
         orig_depth = cls.compute_contig_mean_depth(
             bam_path=input_bam,
@@ -367,7 +391,6 @@ class SchmutziInputPreparer:
         was_subsampled = False
         post_depth = orig_depth
 
-        sub_pol = subsampling_policy or SubsamplingPolicy(enabled=False)
         if sub_pol.enabled and orig_depth > sub_pol.min_depth_threshold:
             sampling_fraction = min(1.0, sub_pol.target_depth / orig_depth)
             subsampled_bam = work_dir / f"{sample_id}.subsampled_{sub_pol.target_depth:.0f}x.bam"
@@ -408,6 +431,7 @@ class SchmutziInputPreparer:
             bam_path=target_bam,
             reference_contig=reference_info.contig_name,
             threads=threads,
+            force_reindex=True,
         )
 
         try:

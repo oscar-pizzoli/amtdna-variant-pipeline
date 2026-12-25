@@ -442,6 +442,7 @@ class ContaminationOrchestrator:
                     subsampling_policy=self.policy.subsampling,
                     threads=self.policy.schmutzi.threads,
                     allow_non_mt_contigs=True,
+                    force_calmd=True,  # Always recompute MD tags (fixes BWA base substitution at rCRS 3107N)
                 )
                 effective_bam = schmutzi_ready_bam
                 outputs.schmutzi_ready_bam = schmutzi_ready_bam
